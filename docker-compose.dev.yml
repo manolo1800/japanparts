@@ -52,7 +52,7 @@ services:
       - app-net
 
   minio:
-    image: quay.io/minio/minio:latest
+    image: docker.io/cortexproject/minio:RELEASE.2024-07-04T14-25-45Z
     container_name: japonparts-minio-dev
     restart: unless-stopped
     env_file:
@@ -75,7 +75,7 @@ services:
       dockerfile: apps/backend/Dockerfile.dev
     container_name: japonparts-backend-dev
     restart: unless-stopped
-    command: pnpm --filter @japonparts/backend start:dev
+    command: sh -c "pnpm --filter @japonparts/shared build && pnpm --filter @japonparts/backend start:dev"
     ports:
       - "${BACKEND_PORT:-4000}:4000"
     environment:
@@ -87,6 +87,7 @@ services:
       - /app/node_modules
       - /app/apps/backend/node_modules
       - /app/packages/shared/node_modules
+      - /app/packages/shared/dist
       - whatsappdata_dev:/data/whatsapp-sessions
     depends_on:
       postgres:
@@ -102,11 +103,12 @@ services:
       dockerfile: apps/frontend/Dockerfile.dev
     container_name: japonparts-frontend-dev
     restart: unless-stopped
-    command: pnpm --filter @japonparts/frontend dev
+    command: sh -c "pnpm --filter @japonparts/shared build && pnpm --filter @japonparts/frontend dev"
     ports:
       - "${FRONTEND_PORT:-3005}:3000"
     environment:
       CI: "true"
+      BACKEND_INTERNAL_URL: ${BACKEND_INTERNAL_URL:-http://backend:4000}
     env_file:
       - .env.dev
     volumes:
@@ -115,6 +117,7 @@ services:
       - /app/apps/frontend/node_modules
       - /app/apps/frontend/.next
       - /app/packages/shared/node_modules
+      - /app/packages/shared/dist
     networks:
       - app-net
 
@@ -124,7 +127,7 @@ services:
       dockerfile: apps/worker/Dockerfile.dev
     container_name: japonparts-worker-dev
     restart: unless-stopped
-    command: pnpm --filter @japonparts/worker start:dev
+    command: sh -c "pnpm --filter @japonparts/shared build && pnpm --filter @japonparts/worker start:dev"
     environment:
       CI: "true"
     env_file:
@@ -134,6 +137,7 @@ services:
       - /app/node_modules
       - /app/apps/worker/node_modules
       - /app/packages/shared/node_modules
+      - /app/packages/shared/dist
       - whatsappdata_dev:/data/whatsapp-sessions
     depends_on:
       postgres:

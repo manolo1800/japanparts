@@ -6,7 +6,9 @@ import {
 } from '@nestjs/common';
 import { SessionStorageService } from './session-storage.service';
 import makeWASocket, {
+  Browsers,
   DisconnectReason,
+  fetchLatestBaileysVersion,
   WASocket,
   WAMessage,
   proto,
@@ -164,12 +166,26 @@ export class BaileysService implements OnModuleInit, OnModuleDestroy {
 
       const { state, saveCreds } = await this.sessionStorage.getAuthState();
 
+      let version: [number, number, number] | undefined;
+      try {
+        const versionInfo = await fetchLatestBaileysVersion();
+        version = versionInfo.version;
+        this.logger.log(
+          `Usando versión de WhatsApp Web: ${version.join('.')} (isLatest=${versionInfo.isLatest})`,
+        );
+      } catch (err: any) {
+        this.logger.warn(
+          `No se pudo obtener la última versión de WhatsApp Web, usando versión por defecto de Baileys: ${err?.message}`,
+        );
+      }
+
       this.sock = makeWASocket({
+        ...(version ? { version } : {}),
         auth: state,
-        logger: pino({ level: 'silent' }),
+        logger: pino({ level: 'warn' }),
         printQRInTerminal: false,
         syncFullHistory: false,
-        browser: ['Tokugawa Spare Parts ERP', 'Chrome', '122.0.0'],
+        browser: Browsers.ubuntu('Chrome'),
         keepAliveIntervalMs: 15000,
         connectTimeoutMs: 60000,
         defaultQueryTimeoutMs: 60000,
@@ -231,20 +247,29 @@ export class BaileysService implements OnModuleInit, OnModuleDestroy {
         }
 
         if (connection === 'close') {
-          const statusCode = (lastDisconnect?.error as any)?.output?.statusCode;
+          const errorObj = lastDisconnect?.error as any;
+          const statusCode = errorObj?.output?.statusCode;
+          const errorMessage = errorObj?.message || 'sin detalle';
           const isLoggedOut = statusCode === DisconnectReason.loggedOut;
+          const isBadSession = statusCode === DisconnectReason.badSession;
 
           this.logger.warn(
-            `Conexión de WhatsApp cerrada. Código: ${statusCode || 'desconocido'}, Deslogueado: ${isLoggedOut}`,
+            `Conexión de WhatsApp cerrada. Código: ${statusCode || 'desconocido'}, Motivo: ${errorMessage}, Deslogueado: ${isLoggedOut}`,
           );
 
-          if (isLoggedOut) {
+          if (isLoggedOut || isBadSession) {
             this.status = 'desconectado';
             this.qrCode = null;
             this.qrRaw = null;
             this.telefonoVinculado = null;
+            this.reconnectAttempts = 0;
             await this.sessionStorage.clearSession();
             this.notifyStatusChange();
+
+            // Re-inicializar automáticamente para generar un nuevo QR limpio
+            this.reconnectTimeout = setTimeout(() => {
+              this.initSocket();
+            }, 1500);
           } else {
             // Reconexión automática con backoff exponencial inteligente (máximo 30s)
             this.status = 'conectando';
@@ -509,6 +534,11 @@ export class BaileysService implements OnModuleInit, OnModuleDestroy {
 
   async forceReconnect(): Promise<void> {
     this.logger.log('Forzando reinicio de conexión WhatsApp...');
+    if (this.reconnectTimeout) {
+      clearTimeout(this.reconnectTimeout);
+      this.reconnectTimeout = null;
+    }
+    this.reconnectAttempts = 0;
     this.cleanupSocket();
     await this.initSocket();
   }
