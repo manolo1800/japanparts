@@ -106,6 +106,8 @@ services:
     networks:
       - app-net
       - dokploy-network
+    labels:
+      - "traefik.docker.network=dokploy-network"
 
   frontend:
     build:
@@ -123,6 +125,8 @@ services:
     networks:
       - app-net
       - dokploy-network
+    labels:
+      - "traefik.docker.network=dokploy-network"
 
   worker:
     build:
