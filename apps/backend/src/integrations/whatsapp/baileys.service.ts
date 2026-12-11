@@ -62,10 +62,12 @@ export class BaileysService implements OnModuleInit, OnModuleDestroy {
 
   constructor(private readonly sessionStorage: SessionStorageService) {}
 
-  async onModuleInit() {
-    this.logger.log('Inicializando servicio Baileys WhatsApp con protocolo resiliente...');
-    // Conexión inicial automática
-    await this.initSocket();
+  onModuleInit() {
+    this.logger.log('Inicializando servicio Baileys WhatsApp en segundo plano...');
+    // No bloquear el arranque HTTP de NestJS si WhatsApp tarda en conectar
+    void this.initSocket().catch((err: any) => {
+      this.logger.error(`Error inicializando socket de WhatsApp: ${err?.message || err}`);
+    });
   }
 
   async onModuleDestroy() {
@@ -168,7 +170,12 @@ export class BaileysService implements OnModuleInit, OnModuleDestroy {
 
       let version: [number, number, number] | undefined;
       try {
-        const versionInfo = await fetchLatestBaileysVersion();
+        const versionInfo = await Promise.race([
+          fetchLatestBaileysVersion(),
+          new Promise<never>((_, reject) =>
+            setTimeout(() => reject(new Error('Timeout consultando versión de WA Web')), 5000),
+          ),
+        ]);
         version = versionInfo.version;
         this.logger.log(
           `Usando versión de WhatsApp Web: ${version.join('.')} (isLatest=${versionInfo.isLatest})`,
@@ -179,13 +186,18 @@ export class BaileysService implements OnModuleInit, OnModuleDestroy {
         );
       }
 
+      const browserConfig: [string, string, string] =
+        typeof Browsers?.ubuntu === 'function'
+          ? Browsers.ubuntu('Chrome')
+          : ['Ubuntu', 'Chrome', '131.0.0.0'];
+
       this.sock = makeWASocket({
         ...(version ? { version } : {}),
         auth: state,
         logger: pino({ level: 'warn' }),
         printQRInTerminal: false,
         syncFullHistory: false,
-        browser: Browsers.ubuntu('Chrome'),
+        browser: browserConfig,
         keepAliveIntervalMs: 15000,
         connectTimeoutMs: 60000,
         defaultQueryTimeoutMs: 60000,
