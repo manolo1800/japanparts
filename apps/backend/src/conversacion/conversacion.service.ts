@@ -36,7 +36,7 @@ export class ConversacionService implements OnModuleInit {
       function: {
         name: 'buscar_repuesto',
         description:
-          'Busca repuestos automotrices en el inventario por texto, marca de vehículo, modelo o año.',
+          'Busca repuestos automotrices en el inventario por texto (nombre, descripción, código o marca), marca de vehículo, modelo o año.',
         parameters: {
           type: 'object',
           properties: {
@@ -66,7 +66,7 @@ export class ConversacionService implements OnModuleInit {
       function: {
         name: 'consultar_disponibilidad',
         description:
-          'Consulta el stock exacto en inventario y precio de venta de un repuesto según su SKU o código.',
+          'Consulta el stock exacto en inventario, descripción y precio de venta de un repuesto según su SKU o código.',
         parameters: {
           type: 'object',
           properties: {
@@ -645,7 +645,7 @@ export class ConversacionService implements OnModuleInit {
 Tu objetivo es ayudar al cliente a encontrar repuestos, verificar disponibilidad y precio, y tomar sus datos para generar una orden de compra pendiente.
 Normas clave:
 1. Sé amable, conciso, técnico y servicial. Usa emojis moderados (🚗, ⚙️, 📦).
-2. Para consultas de repuestos, usa la herramienta "buscar_repuesto" o "consultar_disponibilidad".
+2. Para consultas de repuestos, usa la herramienta "buscar_repuesto" o "consultar_disponibilidad" y toma siempre en cuenta el campo "descripcion" del SKU (especificaciones técnicas, medidas, posición, notas o detalles adicionales) para dar respuestas más precisas al cliente.
 3. NUNCA confirmes pagos automáticamente ni solicites datos bancarios sensibles. Explica que la orden queda registrada en estado pendiente y un asesor humano validará el pago.
 4. Para generar una orden, recopila: Nombre completo, Teléfono, Tipo de entrega (retiro en tienda, delivery o encomienda nacional) y Dirección. Una vez confirmados los productos, usa "crear_orden_pendiente".
 5. Si el cliente pide hablar con una persona o tiene un problema no resuelto, usa "escalar_a_humano".`;
@@ -786,7 +786,7 @@ Normas clave:
       if (words.length > 0) {
         words.forEach((word, idx) => {
           qb.andWhere(
-            `(TRANSLATE(LOWER(s.nombre), 'áéíóúÁÉÍÓÚ', 'aeiouaeiou') LIKE :w${idx} OR LOWER(s.sku_interno) LIKE :w${idx} OR LOWER(s.marca) LIKE :w${idx} OR LOWER(c.modelo) LIKE :w${idx} OR LOWER(c.marca_vehiculo) LIKE :w${idx})`,
+            `(TRANSLATE(LOWER(s.nombre), 'áéíóúÁÉÍÓÚ', 'aeiouaeiou') LIKE :w${idx} OR TRANSLATE(LOWER(COALESCE(s.descripcion, '')), 'áéíóúÁÉÍÓÚ', 'aeiouaeiou') LIKE :w${idx} OR LOWER(s.sku_interno) LIKE :w${idx} OR LOWER(s.marca) LIKE :w${idx} OR LOWER(c.modelo) LIKE :w${idx} OR LOWER(c.marca_vehiculo) LIKE :w${idx})`,
             { [`w${idx}`]: `%${word}%` },
           );
         });
@@ -803,7 +803,7 @@ Normas clave:
 
         const orClauses = words.map(
           (_, idx) =>
-            `(TRANSLATE(LOWER(s.nombre), 'áéíóúÁÉÍÓÚ', 'aeiouaeiou') LIKE :ow${idx} OR LOWER(s.sku_interno) LIKE :ow${idx} OR LOWER(s.marca) LIKE :ow${idx})`,
+            `(TRANSLATE(LOWER(s.nombre), 'áéíóúÁÉÍÓÚ', 'aeiouaeiou') LIKE :ow${idx} OR TRANSLATE(LOWER(COALESCE(s.descripcion, '')), 'áéíóúÁÉÍÓÚ', 'aeiouaeiou') LIKE :ow${idx} OR LOWER(s.sku_interno) LIKE :ow${idx} OR LOWER(s.marca) LIKE :ow${idx})`,
         );
         fallbackQb.andWhere(`(${orClauses.join(' OR ')})`, words.reduce((acc, w, i) => ({ ...acc, [`ow${i}`]: `%${w}%` }), {}));
         skus = await fallbackQb.take(5).getMany();
@@ -815,6 +815,7 @@ Normas clave:
           sku_interno: s.sku_interno,
           nombre: s.nombre,
           marca: s.marca,
+          descripcion: s.descripcion || null,
           precio: Number(s.precio_base),
           stock_actual: s.stock_actual,
           disponible: s.stock_actual > 0,
@@ -849,6 +850,8 @@ Normas clave:
         sku_id: sku.id,
         sku_interno: sku.sku_interno,
         nombre: sku.nombre,
+        marca: sku.marca,
+        descripcion: sku.descripcion || null,
         precio: Number(sku.precio_base),
         stock: sku.stock_actual,
         disponible: sku.stock_actual > 0,
@@ -971,7 +974,7 @@ Normas clave:
       .createQueryBuilder('s')
       .where('s.activo = true')
       .andWhere(
-        '(:q ILIKE ANY(STRING_TO_ARRAY(LOWER(s.nombre), \' \')) OR LOWER(s.nombre) LIKE :term OR LOWER(s.marca) LIKE :term OR LOWER(s.sku_interno) LIKE :term)',
+        '(:q ILIKE ANY(STRING_TO_ARRAY(LOWER(s.nombre), \' \')) OR LOWER(s.nombre) LIKE :term OR LOWER(COALESCE(s.descripcion, \'\')) LIKE :term OR LOWER(s.marca) LIKE :term OR LOWER(s.sku_interno) LIKE :term)',
         { q: texto, term: `%${texto}%` },
       )
       .take(4)
@@ -981,7 +984,7 @@ Normas clave:
       const lista = skus
         .map(
           (s) =>
-            `• *${s.nombre}* (${s.marca})\n  Código: \`${s.sku_interno}\`\n  Precio: *$${Number(s.precio_base).toFixed(2)}*\n  Stock: ${s.stock_actual > 0 ? `✅ ${s.stock_actual} disp.` : '❌ Agotado'}`,
+            `• *${s.nombre}* (${s.marca})\n  Código: \`${s.sku_interno}\`${s.descripcion ? `\n  Descripción: ${s.descripcion}` : ''}\n  Precio: *$${Number(s.precio_base).toFixed(2)}*\n  Stock: ${s.stock_actual > 0 ? `✅ ${s.stock_actual} disp.` : '❌ Agotado'}`,
         )
         .join('\n\n');
 
