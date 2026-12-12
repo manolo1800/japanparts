@@ -204,6 +204,40 @@ export class ConversacionService implements OnModuleInit {
   }
 
   /**
+   * Verifica si el último mensaje activo de la conversación pertenece al cliente
+   * (es decir, si hay uno o más mensajes del cliente pendientes de respuesta).
+   */
+  private async tieneMensajesPendientesDelCliente(
+    conversacionId: string,
+    includePending = true,
+  ): Promise<boolean> {
+    const excludedStates = includePending ? ['fallido'] : ['fallido', 'pendiente'];
+
+    const ultimoMensaje = await this.mensajeRepository
+      .createQueryBuilder('m')
+      .where('m.conversacion_id = :conversacionId', { conversacionId })
+      .andWhere('m.estado_envio NOT IN (:...excludedStates)', { excludedStates })
+      .orderBy('m.timestamp', 'DESC')
+      .addOrderBy('m.id', 'DESC')
+      .getOne();
+
+    return ultimoMensaje?.rol === MessageRole.USER;
+  }
+
+  /**
+   * Verifica si la conversación tiene al menos un mensaje previo del cliente.
+   */
+  private async existeMensajeDelCliente(conversacionId: string): Promise<boolean> {
+    const count = await this.mensajeRepository.count({
+      where: {
+        conversacion_id: conversacionId,
+        rol: MessageRole.USER,
+      },
+    });
+    return count > 0;
+  }
+
+  /**
    * Encola un mensaje para ser enviado a través de WhatsApp.
    * Si WhatsApp está conectado, se despacha inmediatamente;
    * si está desconectado, queda en BD con estado_envio = 'pendiente'
@@ -286,6 +320,37 @@ export class ConversacionService implements OnModuleInit {
           continue;
         }
 
+        // Regla de seguridad: para enviar un mensaje debe existir al menos un mensaje previo del cliente.
+        // Además, si el mensaje es del BOT, solo se envía si el cliente tiene mensajes pendientes sin contestar.
+        if (msg.rol === MessageRole.BOT) {
+          const hayPendientesCliente = await this.tieneMensajesPendientesDelCliente(
+            conv.id,
+            false,
+          );
+          if (!hayPendientesCliente) {
+            await this.mensajeRepository.update(msg.id, {
+              estado_envio: 'fallido',
+              error_envio: 'Omitido: no hay mensajes pendientes del cliente sin contestar',
+            });
+            this.logger.log(
+              `[Outbox] Mensaje BOT ${msg.id} omitido para [${conv.telefono}]: conversación ya contestada o sin mensaje del cliente.`,
+            );
+            continue;
+          }
+        } else if (msg.rol === MessageRole.HUMANO) {
+          const tieneMensajeCliente = await this.existeMensajeDelCliente(conv.id);
+          if (!tieneMensajeCliente) {
+            await this.mensajeRepository.update(msg.id, {
+              estado_envio: 'fallido',
+              error_envio: 'Omitido: la conversación no tiene mensajes previos del cliente',
+            });
+            this.logger.log(
+              `[Outbox] Mensaje HUMANO ${msg.id} omitido para [${conv.telefono}]: sin mensajes previos del cliente.`,
+            );
+            continue;
+          }
+        }
+
         const target = conv.jid || conv.telefono;
         const res = await this.baileysService.enviarMensajeTextoDetallado(target, msg.contenido);
 
@@ -335,14 +400,67 @@ export class ConversacionService implements OnModuleInit {
         }
       }
 
-      const conv = await this.findOrCreateConversacion(payload.jid, payload.telefono);
-
-      // 2. Guardar mensaje del usuario (garantizando orden cronológico no futuro)
       const safeDate =
         payload.timestamp && payload.timestamp.getTime() <= Date.now()
           ? payload.timestamp
           : new Date();
 
+      // 2. Si es un mensaje saliente (fromMe, ej: respondido desde el teléfono o sincronizado en historial),
+      // registrarlo en la conversación existente sin disparar el bot para que conste como contestado.
+      if (payload.fromMe) {
+        const cleanPhone = payload.telefono.replace(/\D/g, '');
+        const convExistente = await this.convRepository.findOne({
+          where: [{ jid: payload.jid }, { telefono: cleanPhone, canal: Channel.WHATSAPP }],
+        });
+
+        if (!convExistente) {
+          return;
+        }
+
+        // Evitar duplicar el eco inmediato de un mensaje enviado por nuestro propio servicio
+        const recienteMismoContenido = await this.mensajeRepository
+          .createQueryBuilder('m')
+          .where('m.conversacion_id = :convId', { convId: convExistente.id })
+          .andWhere('m.rol IN (:...roles)', {
+            roles: [MessageRole.BOT, MessageRole.HUMANO],
+          })
+          .andWhere('m.contenido = :contenido', { contenido: payload.texto })
+          .andWhere('m.timestamp >= :desde', {
+            desde: new Date(Date.now() - 15_000),
+          })
+          .orderBy('m.timestamp', 'DESC')
+          .getOne();
+
+        if (recienteMismoContenido) {
+          if (!recienteMismoContenido.id_whatsapp && payload.id) {
+            await this.mensajeRepository.update(recienteMismoContenido.id, {
+              id_whatsapp: payload.id,
+            });
+          }
+          return;
+        }
+
+        await this.mensajeRepository.save(
+          this.mensajeRepository.create({
+            conversacion_id: convExistente.id,
+            rol: MessageRole.HUMANO,
+            contenido: payload.texto,
+            id_whatsapp: payload.id,
+            estado_envio: 'entregado',
+            timestamp: safeDate,
+          }),
+        );
+
+        await this.convRepository.update(convExistente.id, { updated_at: new Date() });
+        this.logger.debug(
+          `[Sync Saliente] Respuesta manual registrada desde WhatsApp para [${payload.telefono}].`,
+        );
+        return;
+      }
+
+      const conv = await this.findOrCreateConversacion(payload.jid, payload.telefono);
+
+      // 3. Guardar mensaje del usuario (garantizando orden cronológico no futuro)
       await this.mensajeRepository.save(
         this.mensajeRepository.create({
           conversacion_id: conv.id,
@@ -355,6 +473,15 @@ export class ConversacionService implements OnModuleInit {
       );
 
       await this.convRepository.update(conv.id, { updated_at: new Date() });
+
+      // 4. Si el mensaje proviene de sincronización histórica/offline (ej: al desvincular y volver a vincular),
+      // solo se archiva en BD y NUNCA dispara respuesta automática del bot.
+      if (payload.isOfflineSync) {
+        this.logger.log(
+          `[Sync] Mensaje histórico/offline de [${payload.telefono}] (${safeDate.toISOString()}) archivado sin disparar bot.`,
+        );
+        return;
+      }
 
       // Si está en control humano, no responder con el bot
       if (conv.estado === ConversationStatus.HUMANO) {
@@ -370,21 +497,38 @@ export class ConversacionService implements OnModuleInit {
         await this.convRepository.save(conv);
       }
 
-      // 3. Evaluar si debe responder el bot:
-      // Si es una sincronización histórica de un mensaje muy antiguo (ej: más de 24 horas),
-      // solo se archiva en la conversación y no se dispara respuesta tardía no deseada.
+      // 5. Evaluar si debe responder el bot:
+      // Si es un mensaje antiguo (ej: más de 24 horas), solo se archiva y no se dispara respuesta tardía.
       const hace24Horas = Date.now() - 24 * 60 * 60 * 1000;
       if (payload.timestamp && payload.timestamp.getTime() < hace24Horas) {
         this.logger.log(
-          `Mensaje offline recibido es anterior a 24h (${payload.timestamp.toISOString()}). Registrado en historial sin disparar bot.`,
+          `Mensaje recibido es anterior a 24h (${payload.timestamp.toISOString()}). Registrado en historial sin disparar bot.`,
         );
         return;
       }
 
-      // 4. Procesar respuesta mediante DeepSeek o Asistente Heurístico
+      // 6. Verificar estrictamente que existan mensajes del cliente pendientes de contestar
+      const puedeResponder = await this.tieneMensajesPendientesDelCliente(conv.id, true);
+      if (!puedeResponder) {
+        this.logger.log(
+          `[Guard] Omitiendo respuesta automática para [${payload.telefono}]: no hay mensajes pendientes del cliente sin contestar.`,
+        );
+        return;
+      }
+
+      // 7. Procesar respuesta mediante DeepSeek o Asistente Heurístico
       const botResponse = await this.generarRespuestaBot(conv, payload.texto);
 
       if (botResponse && botResponse.trim()) {
+        // Re-verificar antes de encolar por si un humano o el bot ya contestaron mientras se generaba la respuesta
+        const siguePendiente = await this.tieneMensajesPendientesDelCliente(conv.id, true);
+        if (!siguePendiente) {
+          this.logger.log(
+            `[Guard] Respuesta del bot descartada para [${payload.telefono}]: ya fue contestado mientras se procesaba.`,
+          );
+          return;
+        }
+
         // Encolar respuesta del bot en la cola outbox segura
         await this.encolarMensajeSalida(conv.id, MessageRole.BOT, botResponse);
       }

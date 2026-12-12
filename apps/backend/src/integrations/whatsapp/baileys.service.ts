@@ -28,6 +28,7 @@ export interface IncomingMessagePayload {
   texto: string;
   timestamp: Date;
   isOfflineSync?: boolean;
+  fromMe?: boolean;
 }
 
 export interface SendResult {
@@ -50,6 +51,8 @@ export class BaileysService implements OnModuleInit, OnModuleDestroy {
   private reconnectTimeout: NodeJS.Timeout | null = null;
   private heartbeatInterval: NodeJS.Timeout | null = null;
   private isConnecting = false;
+  private connectedAt: Date | null = null;
+  private isFreshLink = false;
 
   private readonly statusSubject = new Subject<WhatsAppStatusSummary>();
   private messageHandlers: Array<(msg: IncomingMessagePayload) => Promise<void>> = [];
@@ -214,6 +217,7 @@ export class BaileysService implements OnModuleInit, OnModuleDestroy {
         const { connection, lastDisconnect, qr } = update;
 
         if (qr) {
+          this.isFreshLink = true;
           this.qrRaw = qr;
           try {
             this.qrCode = await QRCode.toDataURL(qr, {
@@ -234,6 +238,7 @@ export class BaileysService implements OnModuleInit, OnModuleDestroy {
 
         if (connection === 'open') {
           this.status = 'conectado';
+          this.connectedAt = new Date();
           this.qrCode = null;
           this.qrRaw = null;
           this.reconnectAttempts = 0;
@@ -259,6 +264,7 @@ export class BaileysService implements OnModuleInit, OnModuleDestroy {
         }
 
         if (connection === 'close') {
+          this.connectedAt = null;
           const errorObj = lastDisconnect?.error as any;
           const statusCode = errorObj?.output?.statusCode;
           const errorMessage = errorObj?.message || 'sin detalle';
@@ -351,7 +357,7 @@ export class BaileysService implements OnModuleInit, OnModuleDestroy {
     );
 
     for (const msg of sorted) {
-      if (msg.key.fromMe) continue;
+      const fromMe = Boolean(msg.key.fromMe);
       const remoteJid = msg.key.remoteJid;
       if (!remoteJid || remoteJid === 'status@broadcast' || remoteJid.includes('@g.us')) {
         continue;
@@ -380,11 +386,28 @@ export class BaileysService implements OnModuleInit, OnModuleDestroy {
         }
       }
 
-      const texto =
+      let texto =
         msg.message?.conversation ||
         msg.message?.extendedTextMessage?.text ||
         msg.message?.imageMessage?.caption ||
+        msg.message?.videoMessage?.caption ||
+        msg.message?.documentMessage?.caption ||
         '';
+
+      // Para mensajes salientes (fromMe) sin texto (ej: audio, imagen o documento desde el teléfono),
+      // registrar igualmente la respuesta para que el bot sepa que la conversación ya fue contestada.
+      if (!texto.trim() && fromMe) {
+        const hasMedia = Boolean(
+          msg.message?.imageMessage ||
+            msg.message?.videoMessage ||
+            msg.message?.audioMessage ||
+            msg.message?.documentMessage ||
+            msg.message?.stickerMessage,
+        );
+        if (hasMedia) {
+          texto = '[Archivo multimedia]';
+        }
+      }
 
       if (!texto.trim()) continue;
 
@@ -404,17 +427,30 @@ export class BaileysService implements OnModuleInit, OnModuleDestroy {
       // generen timestamps en el futuro que rompan el orden cronológico del chat
       const safeTimestamp = parsedDate.getTime() > Date.now() ? new Date() : parsedDate;
 
+      // Si se acaba de vincular mediante QR, cualquier mensaje anterior al momento de conexión
+      // se trata como sincronización histórica para evitar re-responder chats ya existentes.
+      const isBeforeFreshLink =
+        this.isFreshLink &&
+        this.connectedAt !== null &&
+        safeTimestamp.getTime() < this.connectedAt.getTime() - 15_000;
+      const effectiveOfflineSync = isOfflineSync || isBeforeFreshLink;
+
       const payload: IncomingMessagePayload = {
         id: msgId,
         jid: remoteJid,
         telefono,
         texto: texto.trim(),
         timestamp: safeTimestamp,
-        isOfflineSync,
+        isOfflineSync: effectiveOfflineSync,
+        fromMe,
       };
 
-      if (isOfflineSync) {
-        this.logger.log(`Mensaje recuperado de offline [${remoteJid} -> ${telefono}]: "${texto.slice(0, 50)}"`);
+      if (fromMe) {
+        this.logger.debug(
+          `Mensaje saliente detectado (${effectiveOfflineSync ? 'sync' : 'en vivo'}) [${remoteJid} -> ${telefono}]: "${texto.slice(0, 50)}"`,
+        );
+      } else if (effectiveOfflineSync) {
+        this.logger.log(`Mensaje recuperado de historial/offline [${remoteJid} -> ${telefono}]: "${texto.slice(0, 50)}"`);
       } else {
         this.logger.log(`Mensaje entrante en vivo [${remoteJid} -> ${telefono}]: "${texto.slice(0, 50)}"`);
       }
@@ -463,6 +499,9 @@ export class BaileysService implements OnModuleInit, OnModuleDestroy {
 
       const result = await this.sock.sendMessage(targetJid, { text: texto });
       const messageId = result?.key?.id;
+      if (messageId) {
+        this.processedMessageIds.add(messageId);
+      }
 
       this.logger.log(`Mensaje enviado exitosamente a ${targetJid} (ID: ${messageId}): "${texto.slice(0, 45)}"`);
 
@@ -538,6 +577,8 @@ export class BaileysService implements OnModuleInit, OnModuleDestroy {
 
     await this.sessionStorage.clearSession();
     this.status = 'desconectado';
+    this.connectedAt = null;
+    this.isFreshLink = false;
     this.qrCode = null;
     this.qrRaw = null;
     this.telefonoVinculado = null;
