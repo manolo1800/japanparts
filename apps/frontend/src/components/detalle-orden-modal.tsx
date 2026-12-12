@@ -10,6 +10,7 @@ import {
   calculateOrderFinancials,
 } from '@japonparts/shared';
 import { apiClient } from '../lib/api-client';
+import { getPublicApiBaseUrl } from '../lib/utils';
 import {
   X,
   FileText,
@@ -122,7 +123,7 @@ export function DetalleOrdenModal({
   };
 
   const getPdfDirectUrl = (tipo: string) => {
-    const baseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+    const baseUrl = getPublicApiBaseUrl();
     return `${baseUrl}/orden/${ordenId}/pdf?tipo=${tipo}`;
   };
 

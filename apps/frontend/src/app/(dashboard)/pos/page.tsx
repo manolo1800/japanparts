@@ -11,6 +11,7 @@ import {
   OrdenSummary,
 } from '@japonparts/shared';
 import { apiClient } from '../../../lib/api-client';
+import { getPublicApiBaseUrl } from '../../../lib/utils';
 import { Header } from '../../../components/header';
 import {
   Search,
@@ -764,7 +765,7 @@ export default function PosPage() {
             {/* Document PDF buttons */}
             <div className="space-y-2 pt-2">
               <a
-                href={`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000'}/orden/${createdOrder.id}/pdf?tipo=factura`}
+                href={`${getPublicApiBaseUrl()}/orden/${createdOrder.id}/pdf?tipo=factura`}
                 target="_blank"
                 rel="noreferrer"
                 className="w-full py-2.5 rounded-xl bg-[#1A5276] hover:bg-[#154360] text-white text-xs font-bold transition shadow-sm flex items-center justify-center gap-2"
@@ -774,7 +775,7 @@ export default function PosPage() {
               </a>
 
               <a
-                href={`${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000'}/orden/${createdOrder.id}/pdf?tipo=recibo`}
+                href={`${getPublicApiBaseUrl()}/orden/${createdOrder.id}/pdf?tipo=recibo`}
                 target="_blank"
                 rel="noreferrer"
                 className="w-full py-2.5 rounded-xl bg-white hover:bg-[#F8F9FA] border border-[#CBD5E1] text-[#2C3E50] text-xs font-semibold transition shadow-sm flex items-center justify-center gap-2"

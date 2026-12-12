@@ -12,6 +12,7 @@ import {
   MERCADOLIBRE_COMMISSION_RATE,
 } from '@japonparts/shared';
 import { apiClient } from '../../../lib/api-client';
+import { getPublicApiBaseUrl } from '../../../lib/utils';
 import { Header } from '../../../components/header';
 import { DetalleOrdenModal } from '../../../components/detalle-orden-modal';
 import { OrdenDetailPanel } from '../../../components/orden-detail-panel';
@@ -95,7 +96,7 @@ export default function VentasPage() {
   const margenPromedio = totalVendido > 0 ? (totalGananciaNeta / totalVendido) * 100 : 0;
 
   const getPdfUrl = (ordenId: string, tipo: string = 'factura') => {
-    const baseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+    const baseUrl = getPublicApiBaseUrl();
     return `${baseUrl}/orden/${ordenId}/pdf?tipo=${tipo}`;
   };
 

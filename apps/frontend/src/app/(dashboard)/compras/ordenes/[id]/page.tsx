@@ -9,7 +9,7 @@ import {
   PurchaseOrderStatus,
 } from '@japonparts/shared';
 import { apiClient } from '../../../../../lib/api-client';
-import { getStorageUrl } from '../../../../../lib/utils';
+import { getStorageUrl, getPublicApiBaseUrl } from '../../../../../lib/utils';
 import { Header } from '../../../../../components/header';
 import { EnviarOrdenModal } from '../../../../../components/enviar-orden-modal';
 import {
@@ -122,7 +122,7 @@ export default function OrdenCompraDetailPage() {
 
   const pdfUrl = orden.archivo_pdf_url
     ? getStorageUrl(orden.archivo_pdf_url)
-    : `${process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000'}/orden-compra/${orden.id}/pdf`;
+    : `${getPublicApiBaseUrl()}/orden-compra/${orden.id}/pdf`;
 
   const totalUnidades = (orden.detalles || []).reduce((acc, d) => acc + (d.cantidad || 0), 0);
 

@@ -10,6 +10,7 @@ import {
   calculateOrderFinancials,
 } from '@japonparts/shared';
 import { apiClient } from '../lib/api-client';
+import { getPublicApiBaseUrl } from '../lib/utils';
 import {
   Receipt,
   Printer,
@@ -130,7 +131,7 @@ export function OrdenDetailPanel({ ordenId, onUpdated }: OrdenDetailPanelProps) 
   };
 
   const getPdfDirectUrl = (tipo: string) => {
-    const baseUrl = process.env.NEXT_PUBLIC_API_URL || 'http://localhost:4000';
+    const baseUrl = getPublicApiBaseUrl();
     return `${baseUrl}/orden/${ordenId}/pdf?tipo=${tipo}`;
   };
 

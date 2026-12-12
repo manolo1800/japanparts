@@ -1,14 +1,10 @@
 import { ApiResponse, AuthTokens } from '@japonparts/shared';
+import { getPublicApiBaseUrl } from './utils';
 
 function resolveApiBaseUrl(): string {
-  const envUrl = process.env.NEXT_PUBLIC_API_URL;
-  // Si está definido y es una URL personalizada que no sea el placeholder sin DNS
-  if (envUrl && !envUrl.includes('api.japonparts.com') && envUrl !== 'http://localhost:4000') {
-    return envUrl;
-  }
-  // En el navegador, usar la ruta relativa /api proxyeada internamente por Next.js
+  // En el navegador, usar siempre una ruta relativa del mismo dominio (proxy de Next.js)
   if (typeof window !== 'undefined') {
-    return '/api';
+    return getPublicApiBaseUrl();
   }
   // En SSR dentro del contenedor Docker
   return process.env.BACKEND_INTERNAL_URL || 'http://backend:4000';
