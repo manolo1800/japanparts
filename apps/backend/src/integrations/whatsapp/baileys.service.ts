@@ -518,6 +518,55 @@ export class BaileysService implements OnModuleInit, OnModuleDestroy {
     }
   }
 
+  /**
+   * Envía una imagen (buffer) con caption opcional.
+   */
+  async enviarImagenDetallado(
+    jidOrPhone: string,
+    imageBuffer: Buffer,
+    caption?: string,
+    mimetype = 'image/jpeg',
+  ): Promise<SendResult> {
+    if (!this.sock || this.status !== 'conectado') {
+      return {
+        success: false,
+        error: `WhatsApp no está conectado (estado=${this.status})`,
+      };
+    }
+
+    try {
+      let targetJid = jidOrPhone.trim();
+      if (!targetJid.includes('@')) {
+        const isLid = this.sessionStorage.getPhoneNumberFromLid(targetJid);
+        if (isLid) {
+          targetJid = `${targetJid}@lid`;
+        } else {
+          const cleanPhone = targetJid.replace(/\D/g, '');
+          targetJid = `${cleanPhone}@s.whatsapp.net`;
+        }
+      }
+
+      try {
+        await this.sock.sendPresenceUpdate('composing', targetJid);
+      } catch {}
+
+      const result = await this.sock.sendMessage(targetJid, {
+        image: imageBuffer,
+        caption: caption || undefined,
+        mimetype,
+      });
+      const messageId = result?.key?.id;
+      if (messageId) {
+        this.processedMessageIds.add(messageId);
+      }
+      this.logger.log(`Imagen enviada exitosamente a ${targetJid} (ID: ${messageId})`);
+      return { success: true, messageId };
+    } catch (error: any) {
+      this.logger.error(`Error enviando imagen WhatsApp a ${jidOrPhone}: ${error?.message || error}`);
+      return { success: false, error: error?.message || 'Error desconocido al enviar imagen' };
+    }
+  }
+
   async enviarMensajeTexto(jidOrPhone: string, texto: string): Promise<boolean> {
     const res = await this.enviarMensajeTextoDetallado(jidOrPhone, texto);
     return res.success;

@@ -11,6 +11,10 @@ const nextConfig = {
   async rewrites() {
     return [
       {
+        source: '/media/skus/:path*',
+        destination: `${backendInternalUrl}/public/skus/:path*`,
+      },
+      {
         source: '/api/:path*',
         destination: `${backendInternalUrl}/:path*`,
       },

@@ -93,6 +93,25 @@ export class ConversacionController {
     };
   }
 
+  @Post(':id/enviar-imagen-sku')
+  @Roles(UserRole.ADMIN, UserRole.VENDEDOR)
+  async enviarImagenSku(
+    @Param('id') id: string,
+    @Body() body: { sku_id: string; imagen_ids?: string[]; caption?: string },
+  ) {
+    const data = await this.conversacionService.enviarImagenesSkuManual(
+      id,
+      body.sku_id,
+      body.imagen_ids,
+      body.caption,
+    );
+    return {
+      success: true,
+      data,
+      timestamp: new Date().toISOString(),
+    };
+  }
+
   @Post(':id/estado')
   @Roles(UserRole.ADMIN, UserRole.VENDEDOR)
   async cambiarEstado(

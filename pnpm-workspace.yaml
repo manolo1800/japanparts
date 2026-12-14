@@ -4,9 +4,11 @@ packages:
 
 onlyBuiltDependencies:
   - msgpackr-extract
+  - sharp
   - unrs-resolver
 allowBuilds:
   '@whiskeysockets/baileys': true
   msgpackr-extract: true
   protobufjs: true
+  sharp: true
   unrs-resolver: true

@@ -5,6 +5,8 @@ import { Mensaje } from '../entities/mensaje.entity';
 import { Sku } from '../entities/sku.entity';
 import { Cliente } from '../entities/cliente.entity';
 import { Compatibilidad } from '../entities/compatibilidad.entity';
+import { SkuImagen } from '../entities/sku-imagen.entity';
+import { StorageModule } from '../storage/storage.module';
 import { ConversacionService } from './conversacion.service';
 import { ConversacionController } from './conversacion.controller';
 import { OrdenModule } from '../orden/orden.module';
@@ -19,7 +21,9 @@ import { AuthModule } from '../auth/auth.module';
       Sku,
       Cliente,
       Compatibilidad,
+      SkuImagen,
     ]),
+    StorageModule,
     OrdenModule,
     IntegrationsModule,
     AuthModule,

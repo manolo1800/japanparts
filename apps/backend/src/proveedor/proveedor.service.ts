@@ -89,6 +89,7 @@ export class ProveedorService {
     const compras = await this.compraRepository.find({
       where: { proveedor_id: id },
       relations: ['pagos', 'detalles', 'detalles.sku'],
+      withDeleted: true,
       order: { fecha: 'DESC', created_at: 'DESC' },
     });
 

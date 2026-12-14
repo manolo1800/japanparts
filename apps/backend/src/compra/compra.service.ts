@@ -133,6 +133,7 @@ export class CompraService {
       .leftJoinAndSelect('c.detalles', 'detalles')
       .leftJoinAndSelect('detalles.sku', 'sku')
       .leftJoinAndSelect('c.pagos', 'pagos')
+      .withDeleted()
       .orderBy('c.created_at', 'DESC');
 
     if (estado) {
@@ -158,6 +159,7 @@ export class CompraService {
     const compra = await repo.findOne({
       where: { id },
       relations: ['proveedor', 'detalles', 'detalles.sku', 'pagos', 'pagos.usuario', 'usuario'],
+      withDeleted: true,
     });
 
     if (!compra) {

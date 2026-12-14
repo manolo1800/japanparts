@@ -259,6 +259,7 @@ export class ReporteService {
       .createQueryBuilder('od')
       .leftJoin('od.sku', 's')
       .leftJoin('od.orden', 'o')
+      .withDeleted()
       .select('od.sku_id', 'sku_id')
       .addSelect("COALESCE(s.sku_interno, 'N/A')", 'sku_interno')
       .addSelect("COALESCE(s.nombre, 'Repuesto no catalogado')", 'nombre')

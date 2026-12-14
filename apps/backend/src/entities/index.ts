@@ -16,3 +16,4 @@ export * from './conversacion.entity';
 export * from './mensaje.entity';
 export * from './orden-compra.entity';
 export * from './orden-compra-detalle.entity';
+export * from './sku-imagen.entity';

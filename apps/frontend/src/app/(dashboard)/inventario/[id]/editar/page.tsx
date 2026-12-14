@@ -6,6 +6,7 @@ import { useQuery } from '@tanstack/react-query';
 import { SkuSummary } from '@japonparts/shared';
 import { apiClient } from '../../../../../lib/api-client';
 import { Header } from '../../../../../components/header';
+import { SkuImagenesUploader } from '../../../../../components/sku-imagenes-uploader';
 import {
   ArrowLeft,
   Save,
@@ -17,6 +18,7 @@ import {
   FileText,
   Check,
   X,
+  Image as ImageIcon,
 } from 'lucide-react';
 import Link from 'next/link';
 
@@ -319,6 +321,20 @@ export default function EditarSkuPage() {
                 value={descripcion}
                 onChange={(e) => setDescripcion(e.target.value)}
                 className="w-full px-4 py-2.5 rounded-xl bg-[#F8F9FA] border border-[#E2E8F0] text-[#2C3E50] text-xs focus:outline-none focus:border-[#4A90E2] focus:bg-white transition"
+              />
+            </div>
+
+            {/* Section 5: Galería de Imágenes */}
+            <div>
+              <div className="flex items-center gap-2 font-bold text-[#2C3E50] uppercase tracking-wider text-xs mb-4 pb-2 border-b border-slate-100">
+                <ImageIcon className="w-4 h-4 text-[#1A5276]" />
+                <span>Galería de Imágenes (Opcional — máx. 5)</span>
+              </div>
+              <SkuImagenesUploader
+                mode="edicion"
+                skuId={id}
+                initialImages={sku?.imagenes}
+                onImagesChange={() => refetch()}
               />
             </div>
 

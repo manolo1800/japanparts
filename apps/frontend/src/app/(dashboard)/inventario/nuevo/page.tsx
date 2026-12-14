@@ -3,6 +3,10 @@
 import React, { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Header } from '../../../../components/header';
+import {
+  SkuImagenesPendientesState,
+  SkuImagenesUploader,
+} from '../../../../components/sku-imagenes-uploader';
 import { apiClient } from '../../../../lib/api-client';
 import { ArrowLeft, Save, AlertCircle } from 'lucide-react';
 import Link from 'next/link';
@@ -21,9 +25,21 @@ export default function NuevoSkuPage() {
   const [ubicacion, setUbicacion] = useState('');
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [imagenesState, setImagenesState] = useState<SkuImagenesPendientesState>({
+    files: [],
+    requiereConfirmacion: false,
+    confirmado: false,
+    analizando: false,
+    puedeGuardar: true,
+    confirmarProcesamiento: false,
+  });
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (!imagenesState.puedeGuardar) {
+      setError('Debes confirmar el procesamiento de las imágenes o quitarlas antes de guardar.');
+      return;
+    }
     setError(null);
     setLoading(true);
 
@@ -41,8 +57,29 @@ export default function NuevoSkuPage() {
         ubicacion: ubicacion.trim() || undefined,
       });
 
-      if (res.data?.id) {
-        router.push(`/inventario/${res.data.id}`);
+      const newId = res.data?.id;
+      if (newId && imagenesState.files.length > 0) {
+        try {
+          const fd = new FormData();
+          imagenesState.files.forEach((f) => fd.append('files', f));
+          fd.append(
+            'confirmar_procesamiento',
+            imagenesState.confirmarProcesamiento ? 'true' : 'false',
+          );
+          await apiClient.upload(`/sku/${newId}/imagenes`, fd);
+        } catch (imgErr: any) {
+          setError(
+            `El SKU se creó correctamente, pero ocurrió un error al subir las imágenes: ${imgErr?.message || 'error desconocido'}. Redirigiendo a la ficha del repuesto para reintentar...`,
+          );
+          setTimeout(() => {
+            router.push(`/inventario/${newId}`);
+          }, 2200);
+          return;
+        }
+      }
+
+      if (newId) {
+        router.push(`/inventario/${newId}`);
       } else {
         router.push('/inventario');
       }
@@ -221,6 +258,10 @@ export default function NuevoSkuPage() {
               />
             </div>
 
+            <div className="pt-2 border-t border-slate-100">
+              <SkuImagenesUploader mode="creacion" onPendingChange={setImagenesState} />
+            </div>
+
             <div className="pt-4 border-t border-[#E2E8F0] flex justify-end gap-3">
               <Link
                 href="/inventario"
@@ -230,11 +271,17 @@ export default function NuevoSkuPage() {
               </Link>
               <button
                 type="submit"
-                disabled={loading}
+                disabled={loading || !imagenesState.puedeGuardar}
                 className="px-5 py-2.5 rounded-xl bg-[#1A5276] hover:bg-[#154360] text-white font-bold text-xs shadow-md shadow-[#1A5276]/20 transition flex items-center gap-2 disabled:opacity-50"
               >
                 <Save className="w-4 h-4" />
-                <span>{loading ? 'Guardando SKU...' : 'Guardar y Configurar Compatibilidad'}</span>
+                <span>
+                  {loading
+                    ? 'Guardando SKU...'
+                    : imagenesState.analizando
+                      ? 'Analizando imágenes...'
+                      : 'Guardar y Configurar Compatibilidad'}
+                </span>
               </button>
             </div>
           </form>

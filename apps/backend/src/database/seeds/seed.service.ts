@@ -20,20 +20,11 @@ export class SeedService implements OnApplicationBootstrap {
   ) {}
 
   async onApplicationBootstrap() {
-    const runMigrations = this.configService.get<string>('RUN_MIGRATIONS') !== 'false';
-    if (runMigrations) {
-      try {
-        this.logger.log('🔄 Verificando y ejecutando migraciones de base de datos...');
-        const migrations = await this.dataSource.runMigrations();
-        if (migrations.length > 0) {
-          this.logger.log(`✅ ${migrations.length} migraciones ejecutadas con éxito:`);
-          migrations.forEach((m) => this.logger.log(`   - ${m.name}`));
-        } else {
-          this.logger.log('ℹ️ No hay migraciones pendientes.');
-        }
-      } catch (err: any) {
-        this.logger.error(`⚠️ Error al ejecutar migraciones en bootstrap: ${err.message}`);
-      }
+    // Las migraciones ya se ejecutan en TypeOrmModule (migrationsRun) durante dataSource.initialize(),
+    // antes de cualquier onModuleInit. No se duplican aquí.
+    const pendientes = await this.dataSource.showMigrations().catch(() => false);
+    if (pendientes) {
+      this.logger.warn('⚠️ Existen migraciones pendientes (RUN_MIGRATIONS=false).');
     }
 
     const autoSeed = this.configService.get<string>('AUTO_SEED') !== 'false';

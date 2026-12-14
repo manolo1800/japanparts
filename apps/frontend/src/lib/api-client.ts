@@ -12,6 +12,17 @@ function resolveApiBaseUrl(): string {
 
 const API_BASE_URL = resolveApiBaseUrl();
 
+export class ApiError extends Error {
+  status: number;
+  payload: any;
+  constructor(message: string, status: number, payload?: any) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.payload = payload;
+  }
+}
+
 class ApiClient {
   private getAccessToken(): string | null {
     if (typeof window === 'undefined') return null;
@@ -118,7 +129,11 @@ class ApiClient {
     }
 
     if (!response.ok) {
-      throw new Error(data.message || `Error en la petición al servidor (${response.status})`);
+      throw new ApiError(
+        data.message || `Error en la petición al servidor (${response.status})`,
+        response.status,
+        data,
+      );
     }
 
     return data;
@@ -167,31 +182,55 @@ class ApiClient {
       ? endpoint
       : `${API_BASE_URL}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
 
-    let token = this.getAccessToken();
+    return this.sendForm<T>(url, endpoint, formData, 'POST');
+  }
+
+  public uploadPatch<T>(endpoint: string, formData: FormData): Promise<ApiResponse<T>> {
+    const url = endpoint.startsWith('http')
+      ? endpoint
+      : `${API_BASE_URL}${endpoint.startsWith('/') ? '' : '/'}${endpoint}`;
+    return this.sendForm<T>(url, endpoint, formData, 'PATCH');
+  }
+
+  private async sendForm<T>(
+    url: string,
+    endpoint: string,
+    formData: FormData,
+    method: string,
+  ): Promise<ApiResponse<T>> {
     const headers: Record<string, string> = {};
-    if (token) {
-      headers['Authorization'] = `Bearer ${token}`;
+    const token = this.getAccessToken();
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
+    let response = await fetch(url, { method, headers, body: formData });
+
+    if (response.status === 401 && !endpoint.includes('/auth/')) {
+      const newToken = await this.tryRefreshToken();
+      if (newToken) {
+        headers['Authorization'] = `Bearer ${newToken}`;
+        response = await fetch(url, { method, headers, body: formData });
+      } else if (typeof window !== 'undefined' && !window.location.pathname.startsWith('/login')) {
+        window.location.href = '/login';
+      }
     }
 
-    return fetch(url, {
-      method: 'POST',
-      headers,
-      body: formData,
-    }).then(async (response) => {
-      const text = await response.text();
-      let data: ApiResponse<T>;
-      try {
-        data = JSON.parse(text);
-      } catch {
-        throw new Error(
-          `Error del servidor (${response.status}): ${text.slice(0, 120) || 'Respuesta no válida'}`
-        );
-      }
-      if (!response.ok) {
-        throw new Error(data.message || `Error en la petición al servidor (${response.status})`);
-      }
-      return data;
-    });
+    const text = await response.text();
+    let data: ApiResponse<T>;
+    try {
+      data = JSON.parse(text);
+    } catch {
+      throw new Error(
+        `Error del servidor (${response.status}): ${text.slice(0, 120) || 'Respuesta no válida'}`,
+      );
+    }
+    if (!response.ok) {
+      throw new ApiError(
+        data.message || `Error en la petición al servidor (${response.status})`,
+        response.status,
+        data,
+      );
+    }
+    return data;
   }
 
   public delete<T>(endpoint: string) {

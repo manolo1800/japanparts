@@ -1,6 +1,7 @@
 import {
   Injectable,
   Logger,
+  BadRequestException,
   NotFoundException,
   OnModuleInit,
 } from '@nestjs/common';
@@ -11,6 +12,8 @@ import { Mensaje } from '../entities/mensaje.entity';
 import { Sku } from '../entities/sku.entity';
 import { Cliente } from '../entities/cliente.entity';
 import { Compatibilidad } from '../entities/compatibilidad.entity';
+import { SkuImagen } from '../entities/sku-imagen.entity';
+import { StorageService } from '../storage/storage.service';
 import { OrdenService } from '../orden/orden.service';
 import { DeepSeekService } from '../integrations/deepseek/deepseek.service';
 import { MailService } from '../integrations/mail/mail.service';
@@ -77,6 +80,25 @@ export class ConversacionService implements OnModuleInit {
             sku_interno: {
               type: 'string',
               description: 'Código interno de la pieza (ej: TOY-PAS-001)',
+            },
+          },
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'enviar_imagen_repuesto',
+        description:
+          'Envía al cliente por WhatsApp las fotos reales de un repuesto (máximo 3). Úsala cuando el cliente pida ver fotos o imágenes de un repuesto disponible que tenga imágenes.',
+        parameters: {
+          type: 'object',
+          properties: {
+            sku_id: { type: 'string', description: 'UUID del SKU' },
+            sku_interno: { type: 'string', description: 'Código interno del SKU' },
+            cantidad: {
+              type: 'number',
+              description: 'Cantidad de fotos a enviar (1 a 3). Por defecto 1.',
             },
           },
         },
@@ -157,6 +179,9 @@ export class ConversacionService implements OnModuleInit {
     private readonly clienteRepository: Repository<Cliente>,
     @InjectRepository(Compatibilidad)
     private readonly compatRepository: Repository<Compatibilidad>,
+    @InjectRepository(SkuImagen)
+    private readonly skuImagenRepository: Repository<SkuImagen>,
+    private readonly storageService: StorageService,
     private readonly ordenService: OrdenService,
     private readonly deepSeekService: DeepSeekService,
     private readonly mailService: MailService,
@@ -164,6 +189,12 @@ export class ConversacionService implements OnModuleInit {
   ) {}
 
   private isProcessingOutbox = false;
+
+  /** Imágenes que el bot debe enviar tras su respuesta de texto (por conversación). */
+  private readonly imagenesBotPendientes = new Map<
+    string,
+    Array<{ imagenId: string; skuId: string; caption: string }>
+  >();
 
   onModuleInit() {
     this.logger.log('Conectando listeners de WhatsApp (mensajes, cola de salida y receipts)...');
@@ -265,6 +296,110 @@ export class ConversacionService implements OnModuleInit {
   }
 
   /**
+   * Encola un mensaje de imagen (foto de repuesto) para envío por WhatsApp.
+   */
+  async encolarMensajeImagenSalida(
+    conversacionId: string,
+    rol: MessageRole,
+    caption: string,
+    mediaObjectKey: string,
+    mediaUrl: string,
+    skuId?: string,
+  ): Promise<Mensaje> {
+    const msg = this.mensajeRepository.create({
+      conversacion_id: conversacionId,
+      rol,
+      contenido: caption || '',
+      id_whatsapp: null,
+      estado_envio: 'pendiente',
+      tipo_mensaje: 'imagen',
+      media_url: mediaUrl,
+      media_object_key: mediaObjectKey,
+      sku_id: skuId || null,
+    });
+    const saved = await this.mensajeRepository.save(msg);
+    await this.convRepository.update(conversacionId, { updated_at: new Date() });
+
+    this.procesarColaSalida().catch((err) => {
+      this.logger.error(`Error procesando cola de salida: ${err?.message}`);
+    });
+    return saved;
+  }
+
+  private captionSku(sku: Sku): string {
+    const precio = Number(sku.precio_base) || 0;
+    return `${sku.nombre} - ${sku.marca}\nSKU: ${sku.sku_interno}\nPrecio: $${precio.toFixed(2)}`;
+  }
+
+  /**
+   * Envío manual (panel) de imágenes de un SKU a una conversación.
+   */
+  async enviarImagenesSkuManual(
+    conversacionId: string,
+    skuId: string,
+    imagenIds?: string[],
+    captionPersonalizado?: string,
+  ) {
+    const conv = await this.convRepository.findOne({ where: { id: conversacionId } });
+    if (!conv) {
+      throw new NotFoundException(`Conversación con ID ${conversacionId} no encontrada`);
+    }
+    const sku = await this.skuRepository.findOne({ where: { id: skuId } });
+    if (!sku) throw new NotFoundException(`SKU con ID '${skuId}' no encontrado`);
+
+    const todas = await this.skuImagenRepository.find({ where: { sku_id: skuId } });
+    if (todas.length === 0) {
+      throw new BadRequestException('El SKU no tiene imágenes para enviar');
+    }
+    todas.sort((a, b) => Number(b.es_principal) - Number(a.es_principal) || a.orden - b.orden);
+
+    let seleccion: SkuImagen[];
+    if (imagenIds && imagenIds.length > 0) {
+      seleccion = imagenIds.map((id) => {
+        const img = todas.find((i) => i.id === id);
+        if (!img) throw new BadRequestException(`La imagen ${id} no pertenece al SKU`);
+        return img;
+      });
+    } else {
+      seleccion = [todas[0]];
+    }
+
+    const caption = captionPersonalizado?.trim() || this.captionSku(sku);
+    const creados: Mensaje[] = [];
+    for (let i = 0; i < seleccion.length; i++) {
+      const img = seleccion[i];
+      creados.push(
+        await this.encolarMensajeImagenSalida(
+          conversacionId,
+          MessageRole.HUMANO,
+          i === 0 ? caption : '',
+          img.object_key,
+          this.storageService.buildRelativeSkuImageUrl(img.sku_id, img.filename),
+          skuId,
+        ),
+      );
+    }
+    return creados.map((m) => this.mapMensaje(m));
+  }
+
+  private mapMensaje(m: Mensaje) {
+    return {
+      id: m.id,
+      conversacion_id: m.conversacion_id,
+      rol: m.rol,
+      contenido: m.contenido,
+      timestamp: m.timestamp.toISOString(),
+      id_whatsapp: m.id_whatsapp,
+      estado_envio: m.estado_envio as any,
+      intentos_envio: m.intentos_envio,
+      error_envio: m.error_envio,
+      tipo_mensaje: (m.tipo_mensaje || 'texto') as 'texto' | 'imagen',
+      media_url: m.media_url,
+      sku_id: m.sku_id,
+    };
+  }
+
+  /**
    * Despachador de la cola de mensajes pendientes (FIFO)
    */
   async procesarColaSalida(): Promise<void> {
@@ -322,7 +457,8 @@ export class ConversacionService implements OnModuleInit {
 
         // Regla de seguridad: para enviar un mensaje debe existir al menos un mensaje previo del cliente.
         // Además, si el mensaje es del BOT, solo se envía si el cliente tiene mensajes pendientes sin contestar.
-        if (msg.rol === MessageRole.BOT) {
+        const esImagen = msg.tipo_mensaje === 'imagen';
+        if (msg.rol === MessageRole.BOT && !esImagen) {
           const hayPendientesCliente = await this.tieneMensajesPendientesDelCliente(
             conv.id,
             false,
@@ -352,7 +488,25 @@ export class ConversacionService implements OnModuleInit {
         }
 
         const target = conv.jid || conv.telefono;
-        const res = await this.baileysService.enviarMensajeTextoDetallado(target, msg.contenido);
+        let res: { success: boolean; messageId?: string; error?: string };
+        if (esImagen && msg.media_object_key) {
+          try {
+            const buffer = await this.storageService.getFileBuffer(msg.media_object_key);
+            const mime = msg.media_object_key.toLowerCase().endsWith('.png')
+              ? 'image/png'
+              : 'image/jpeg';
+            res = await this.baileysService.enviarImagenDetallado(
+              target,
+              buffer,
+              msg.contenido || undefined,
+              mime,
+            );
+          } catch (e: any) {
+            res = { success: false, error: `No se pudo leer la imagen: ${e?.message}` };
+          }
+        } else {
+          res = await this.baileysService.enviarMensajeTextoDetallado(target, msg.contenido);
+        }
 
         if (res.success) {
           await this.mensajeRepository.update(msg.id, {
@@ -532,9 +686,28 @@ export class ConversacionService implements OnModuleInit {
         // Encolar respuesta del bot en la cola outbox segura
         await this.encolarMensajeSalida(conv.id, MessageRole.BOT, botResponse);
       }
+      await this.despacharImagenesBot(conv.id);
     } catch (error: any) {
       this.logger.error(
         `Error procesando mensaje de WhatsApp de ${payload.telefono}: ${error?.message || error}`,
+      );
+    }
+  }
+
+  private async despacharImagenesBot(conversacionId: string) {
+    const pendientes = this.imagenesBotPendientes.get(conversacionId);
+    this.imagenesBotPendientes.delete(conversacionId);
+    if (!pendientes || pendientes.length === 0) return;
+    for (const p of pendientes) {
+      const img = await this.skuImagenRepository.findOne({ where: { id: p.imagenId } });
+      if (!img) continue;
+      await this.encolarMensajeImagenSalida(
+        conversacionId,
+        MessageRole.BOT,
+        p.caption,
+        img.object_key,
+        this.storageService.buildRelativeSkuImageUrl(img.sku_id, img.filename),
+        p.skuId,
       );
     }
   }
@@ -648,7 +821,7 @@ Normas clave:
 2. Para consultas de repuestos, usa la herramienta "buscar_repuesto" o "consultar_disponibilidad" y toma siempre en cuenta el campo "descripcion" del SKU (especificaciones técnicas, medidas, posición, notas o detalles adicionales) para dar respuestas más precisas al cliente.
 3. NUNCA confirmes pagos automáticamente ni solicites datos bancarios sensibles. Explica que la orden queda registrada en estado pendiente y un asesor humano validará el pago.
 4. Para generar una orden, recopila: Nombre completo, Teléfono, Tipo de entrega (retiro en tienda, delivery o encomienda nacional) y Dirección. Una vez confirmados los productos, usa "crear_orden_pendiente".
-5. Si el cliente pide hablar con una persona o tiene un problema no resuelto, usa "escalar_a_humano".`;
+5. Si el cliente pide ver fotos de un repuesto disponible, usa "enviar_imagen_repuesto" (solo si la herramienta de búsqueda indica tiene_imagenes=true; máximo 3 fotos) y avísale que le enviarás las fotos.\n6. Si el cliente pide hablar con una persona o tiene un problema no resuelto, usa "escalar_a_humano".`;
 
         const messages: any[] = [{ role: 'system', content: systemPrompt }];
 
@@ -758,6 +931,15 @@ Normas clave:
   /**
    * Ejecutor de herramientas (Function Calling)
    */
+  private urlImagenPrincipal(sku: Sku): string | null {
+    const imgs = sku.imagenes || [];
+    if (imgs.length === 0) return null;
+    const principal =
+      imgs.find((i) => i.es_principal) ||
+      [...imgs].sort((a, b) => a.orden - b.orden)[0];
+    return this.storageService.buildPublicSkuImageUrl(principal.sku_id, principal.filename);
+  }
+
   private async ejecutarTool(
     name: string,
     args: any,
@@ -792,6 +974,7 @@ Normas clave:
         });
       }
 
+      qb.leftJoinAndSelect('s.imagenes', 'img');
       let skus = await qb.take(5).getMany();
 
       // Si no hubo resultados con todas las palabras, intentar búsqueda más amplia con coincidencia en cualquiera
@@ -799,6 +982,7 @@ Normas clave:
         const fallbackQb = this.skuRepository
           .createQueryBuilder('s')
           .leftJoin('s.compatibilidades', 'c')
+          .leftJoinAndSelect('s.imagenes', 'img')
           .where('s.activo = true');
 
         const orClauses = words.map(
@@ -819,6 +1003,9 @@ Normas clave:
           precio: Number(s.precio_base),
           stock_actual: s.stock_actual,
           disponible: s.stock_actual > 0,
+          tiene_imagenes: (s.imagenes?.length || 0) > 0,
+          cantidad_imagenes: s.imagenes?.length || 0,
+          imagen_principal_url: this.urlImagenPrincipal(s),
         })),
       };
     }
@@ -826,9 +1013,9 @@ Normas clave:
     if (name === 'consultar_disponibilidad') {
       let sku: Sku | null = null;
       if (args.sku_id) {
-        sku = await this.skuRepository.findOne({ where: { id: args.sku_id } });
+        sku = await this.skuRepository.findOne({ where: { id: args.sku_id }, relations: ['imagenes'] });
       } else if (args.sku_interno) {
-        sku = await this.skuRepository.findOne({ where: { sku_interno: args.sku_interno } });
+        sku = await this.skuRepository.findOne({ where: { sku_interno: args.sku_interno }, relations: ['imagenes'] });
       } else if (args.producto || args.query) {
         const searchRes = await this.ejecutarTool(
           'buscar_repuesto',
@@ -837,7 +1024,7 @@ Normas clave:
         );
         if (searchRes.encontrados?.length > 0) {
           const first = searchRes.encontrados[0];
-          sku = await this.skuRepository.findOne({ where: { id: first.id } });
+          sku = await this.skuRepository.findOne({ where: { id: first.id }, relations: ['imagenes'] });
         }
       }
 
@@ -855,6 +1042,40 @@ Normas clave:
         precio: Number(sku.precio_base),
         stock: sku.stock_actual,
         disponible: sku.stock_actual > 0,
+        tiene_imagenes: (sku.imagenes?.length || 0) > 0,
+        cantidad_imagenes: sku.imagenes?.length || 0,
+        imagen_principal_url: this.urlImagenPrincipal(sku),
+      };
+    }
+
+    if (name === 'enviar_imagen_repuesto') {
+      let sku: Sku | null = null;
+      if (args.sku_id) {
+        sku = await this.skuRepository.findOne({ where: { id: args.sku_id }, relations: ['imagenes'] });
+      } else if (args.sku_interno) {
+        sku = await this.skuRepository.findOne({
+          where: { sku_interno: String(args.sku_interno).toUpperCase().trim() },
+          relations: ['imagenes'],
+        });
+      }
+      if (!sku) return { enviado: false, mensaje: 'Repuesto no encontrado en catálogo' };
+      const imgs = [...(sku.imagenes || [])].sort(
+        (a, b) => Number(b.es_principal) - Number(a.es_principal) || a.orden - b.orden,
+      );
+      if (imgs.length === 0) {
+        return { enviado: false, mensaje: 'Este repuesto aún no tiene fotos cargadas' };
+      }
+      const cantidad = Math.max(1, Math.min(3, Number(args.cantidad) || 1));
+      const elegidas = imgs.slice(0, cantidad);
+      const cola = this.imagenesBotPendientes.get(conv.id) || [];
+      elegidas.forEach((img, i) =>
+        cola.push({ imagenId: img.id, skuId: sku!.id, caption: i === 0 ? this.captionSku(sku!) : '' }),
+      );
+      this.imagenesBotPendientes.set(conv.id, cola.slice(0, 3));
+      return {
+        enviado: true,
+        cantidad_fotos: elegidas.length,
+        mensaje: 'Las fotos se enviarán al cliente justo después de tu respuesta.',
       };
     }
 
@@ -1033,17 +1254,7 @@ Normas clave:
         return {
           ...conv,
           ultimo_mensaje: ultimo
-            ? {
-                id: ultimo.id,
-                conversacion_id: ultimo.conversacion_id,
-                rol: ultimo.rol,
-                contenido: ultimo.contenido,
-                timestamp: ultimo.timestamp.toISOString(),
-                id_whatsapp: ultimo.id_whatsapp,
-                estado_envio: ultimo.estado_envio as any,
-                intentos_envio: ultimo.intentos_envio,
-                error_envio: ultimo.error_envio,
-              }
+            ? this.mapMensaje(ultimo)
             : null,
         };
       }),
@@ -1055,6 +1266,7 @@ Normas clave:
   async obtenerConversacion(id: string) {
     const conv = await this.convRepository.findOne({
       where: { id },
+      withDeleted: true,
       relations: ['cliente', 'orden', 'orden.detalles', 'orden.detalles.sku'],
     });
 
@@ -1069,17 +1281,7 @@ Normas clave:
 
     return {
       ...conv,
-      mensajes: mensajes.map((m) => ({
-        id: m.id,
-        conversacion_id: m.conversacion_id,
-        rol: m.rol,
-        contenido: m.contenido,
-        timestamp: m.timestamp.toISOString(),
-        id_whatsapp: m.id_whatsapp,
-        estado_envio: m.estado_envio as any,
-        intentos_envio: m.intentos_envio,
-        error_envio: m.error_envio,
-      })),
+      mensajes: mensajes.map((m) => this.mapMensaje(m)),
     };
   }
 

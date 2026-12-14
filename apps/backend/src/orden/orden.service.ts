@@ -203,6 +203,7 @@ export class OrdenService {
       const ordenCompleta = await ordenRepo.findOne({
         where: { id: ordenGuardada.id },
         relations: ['detalles', 'detalles.sku', 'cliente', 'vendedor'],
+        withDeleted: true,
       });
 
       if (dto.generar_documento && ordenCompleta) {
@@ -260,6 +261,7 @@ export class OrdenService {
       .leftJoinAndSelect('o.detalles', 'detalles')
       .leftJoinAndSelect('detalles.sku', 'sku')
       .leftJoinAndSelect('o.documentos', 'documentos')
+      .withDeleted()
       .orderBy('o.fecha', 'DESC');
 
     if (params.estado) {
@@ -392,6 +394,7 @@ export class OrdenService {
       const orden = await ordenRepo.findOne({
         where: { id },
         relations: ['detalles', 'detalles.sku'],
+        withDeleted: true,
       });
 
       if (!orden) {

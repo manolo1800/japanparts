@@ -5,19 +5,22 @@ import {
   CreateDateColumn,
   UpdateDateColumn,
   OneToMany,
+  DeleteDateColumn,
   Index,
 } from 'typeorm';
 import { Compatibilidad } from './compatibilidad.entity';
 import { Publicacion } from './publicacion.entity';
 import { MovimientoStock } from './movimiento-stock.entity';
+import { SkuImagen } from './sku-imagen.entity';
 
 @Entity('sku')
 export class Sku {
   @PrimaryGeneratedColumn('uuid')
   id: string;
 
-  @Index('idx_sku_sku_interno', { unique: true })
-  @Column({ type: 'varchar', length: 100, unique: true })
+  // Unicidad garantizada por índice único parcial (WHERE deleted_at IS NULL) creado en migración 1700000000008
+  @Index('idx_sku_sku_interno_lookup')
+  @Column({ type: 'varchar', length: 100 })
   sku_interno: string;
 
   @Column({ type: 'varchar', length: 255 })
@@ -73,6 +76,12 @@ export class Sku {
 
   @UpdateDateColumn({ type: 'timestamptz' })
   updated_at: Date;
+
+  @DeleteDateColumn({ type: 'timestamptz', nullable: true })
+  deleted_at: Date | null;
+
+  @OneToMany(() => SkuImagen, (img) => img.sku)
+  imagenes: SkuImagen[];
 
   @OneToMany(() => Compatibilidad, (comp) => comp.sku, { cascade: true })
   compatibilidades: Compatibilidad[];

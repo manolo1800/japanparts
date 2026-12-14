@@ -35,6 +35,18 @@ export class Mensaje {
   @Column({ type: 'text' })
   contenido: string;
 
+  @Column({ type: 'varchar', length: 20, default: 'texto' })
+  tipo_mensaje: string;
+
+  @Column({ type: 'text', nullable: true })
+  media_url: string | null;
+
+  @Column({ type: 'varchar', length: 500, nullable: true })
+  media_object_key: string | null;
+
+  @Column({ type: 'uuid', nullable: true })
+  sku_id: string | null;
+
   @Index('idx_mensaje_id_whatsapp')
   @Column({ type: 'varchar', length: 100, nullable: true })
   id_whatsapp: string | null;

@@ -80,6 +80,7 @@ services:
       - "${BACKEND_PORT:-4000}:4000"
     environment:
       CI: "true"
+      PUBLIC_MEDIA_BASE_URL: ${PUBLIC_MEDIA_BASE_URL:-http://localhost:3005/media}
     env_file:
       - .env.dev
     volumes:

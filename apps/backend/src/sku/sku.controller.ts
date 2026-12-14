@@ -9,7 +9,12 @@ import {
   Query,
   UseGuards,
   UseInterceptors,
+  Patch,
+  UploadedFiles,
+  HttpCode,
 } from '@nestjs/common';
+import { FilesInterceptor } from '@nestjs/platform-express';
+import { SkuImagenService } from './sku-imagen.service';
 import { SkuService } from './sku.service';
 import { CreateSkuDto, UpdateSkuDto, SkuFilterDto } from './dto/sku.dto';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
@@ -23,7 +28,69 @@ import { Sku } from '../entities/sku.entity';
 @UseGuards(JwtAuthGuard, RolesGuard)
 @UseInterceptors(AuditInterceptor)
 export class SkuController {
-  constructor(private readonly skuService: SkuService) {}
+  constructor(
+    private readonly skuService: SkuService,
+    private readonly skuImagenService: SkuImagenService,
+  ) {}
+
+  // IMPORTANTE: rutas estáticas antes de las rutas con :id
+  @Post('imagenes/analizar')
+  @HttpCode(200)
+  @Roles(UserRole.ADMIN, UserRole.BODEGA)
+  @UseInterceptors(FilesInterceptor('files', 5, { limits: { fileSize: 20 * 1024 * 1024 } }))
+  async analizarImagenes(@UploadedFiles() files: Express.Multer.File[]) {
+    const data = await this.skuImagenService.analizarArchivos(files);
+    return { success: true, data, timestamp: new Date().toISOString() };
+  }
+
+  @Get(':id/imagenes')
+  async listarImagenes(@Param('id') id: string) {
+    const data = await this.skuImagenService.listarImagenes(id);
+    return { success: true, data, timestamp: new Date().toISOString() };
+  }
+
+  @Post(':id/imagenes')
+  @Roles(UserRole.ADMIN, UserRole.BODEGA)
+  @UseInterceptors(FilesInterceptor('files', 5, { limits: { fileSize: 20 * 1024 * 1024 } }))
+  async subirImagenes(
+    @Param('id') id: string,
+    @UploadedFiles() files: Express.Multer.File[],
+    @Body('confirmar_procesamiento') confirmar?: string,
+  ) {
+    const data = await this.skuImagenService.subirImagenes(id, files, confirmar === 'true');
+    return {
+      success: true,
+      data,
+      message: 'Imágenes guardadas exitosamente',
+      timestamp: new Date().toISOString(),
+    };
+  }
+
+  @Patch(':id/imagenes/reordenar')
+  @Roles(UserRole.ADMIN, UserRole.BODEGA)
+  async reordenarImagenes(@Param('id') id: string, @Body() body: { imagen_ids: string[] }) {
+    const data = await this.skuImagenService.reordenarImagenes(id, body?.imagen_ids);
+    return { success: true, data, timestamp: new Date().toISOString() };
+  }
+
+  @Patch(':id/imagenes/:imagenId/principal')
+  @Roles(UserRole.ADMIN, UserRole.BODEGA)
+  async marcarPrincipal(@Param('id') id: string, @Param('imagenId') imagenId: string) {
+    const data = await this.skuImagenService.marcarPrincipal(id, imagenId);
+    return { success: true, data, timestamp: new Date().toISOString() };
+  }
+
+  @Delete(':id/imagenes/:imagenId')
+  @Roles(UserRole.ADMIN, UserRole.BODEGA)
+  async eliminarImagen(@Param('id') id: string, @Param('imagenId') imagenId: string) {
+    await this.skuImagenService.eliminarImagen(id, imagenId);
+    return {
+      success: true,
+      data: null,
+      message: 'Imagen eliminada',
+      timestamp: new Date().toISOString(),
+    };
+  }
 
   @Post()
   @Roles(UserRole.ADMIN, UserRole.BODEGA)
@@ -79,7 +146,7 @@ export class SkuController {
     return {
       success: true,
       data: null,
-      message: 'SKU eliminado exitosamente',
+      message: 'SKU eliminado (borrado suave); se conserva el historial',
       timestamp: new Date().toISOString(),
     };
   }

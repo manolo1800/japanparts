@@ -9,10 +9,14 @@ import {
   ConversationStatus,
   MessageRole,
   WhatsAppStatusSummary,
+  SkuSummary,
+  PaginatedResult,
 } from '@japonparts/shared';
 import { apiClient } from '../../../lib/api-client';
+import { getDisplayMediaUrl, getDisplaySkuImageUrl } from '../../../lib/utils';
 import { Topbar } from '../../../components/topbar';
 import { DetalleOrdenModal } from '../../../components/detalle-orden-modal';
+import { buildSkuCaption } from '../../../components/sku-imagenes-carousel-modal';
 import {
   MessageSquare,
   QrCode,
@@ -28,6 +32,10 @@ import {
   Sparkles,
   Zap,
   CheckCircle2,
+  Image as ImageIcon,
+  X,
+  Check,
+  Loader2,
 } from 'lucide-react';
 
 export default function WhatsAppPage() {
@@ -38,6 +46,17 @@ export default function WhatsAppPage() {
   const [filterEstado, setFilterEstado] = useState<string>('todos');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedOrdenId, setSelectedOrdenId] = useState<string | null>(null);
+
+  // Modal de envío de foto de repuesto
+  const [skuPhotoModalOpen, setSkuPhotoModalOpen] = useState(false);
+  const [skuSearch, setSkuSearch] = useState('');
+  const [onlyWithPhotos, setOnlyWithPhotos] = useState(true);
+  const [pickedSku, setPickedSku] = useState<SkuSummary | null>(null);
+  const [selectedImgIds, setSelectedImgIds] = useState<string[]>([]);
+  const [photoCaption, setPhotoCaption] = useState('');
+  const [sendingPhoto, setSendingPhoto] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
+  const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
 
@@ -81,6 +100,62 @@ export default function WhatsAppPage() {
       },
       refetchInterval: 4000,
     });
+
+  // 4. Query: SKUs para enviar foto de repuesto
+  const { data: skusParaFoto = [], isLoading: loadingSkusFoto } = useQuery<SkuSummary[]>({
+    queryKey: ['whatsapp-skus-foto', skuSearch],
+    queryFn: async () => {
+      const res = await apiClient.get<PaginatedResult<SkuSummary>>('/sku', {
+        q: skuSearch || undefined,
+        limit: 25,
+      });
+      return res.data?.items || [];
+    },
+    enabled: skuPhotoModalOpen,
+  });
+
+  const openSkuPhotoModal = () => {
+    setSkuPhotoModalOpen(true);
+    setPickedSku(null);
+    setSelectedImgIds([]);
+    setPhotoCaption('');
+    setPhotoError(null);
+  };
+
+  const handleSelectSkuForPhoto = (sku: SkuSummary) => {
+    setPickedSku(sku);
+    const imgs = sku.imagenes || [];
+    const principal = imgs.find((i) => i.es_principal) || imgs[0];
+    setSelectedImgIds(principal ? [principal.id] : []);
+    setPhotoCaption(buildSkuCaption(sku));
+    setPhotoError(null);
+  };
+
+  const toggleImageSelection = (imgId: string) => {
+    setSelectedImgIds((prev) =>
+      prev.includes(imgId) ? prev.filter((id) => id !== imgId) : [...prev, imgId],
+    );
+  };
+
+  const handleSendSkuPhotos = async () => {
+    if (!selectedConvId || !pickedSku || selectedImgIds.length === 0) return;
+    setSendingPhoto(true);
+    setPhotoError(null);
+    try {
+      await apiClient.post(`/conversacion/${selectedConvId}/enviar-imagen-sku`, {
+        sku_id: pickedSku.id,
+        imagen_ids: selectedImgIds,
+        caption: photoCaption.trim() || undefined,
+      });
+      setSkuPhotoModalOpen(false);
+      queryClient.invalidateQueries({ queryKey: ['conversacion', selectedConvId] });
+      queryClient.invalidateQueries({ queryKey: ['conversaciones'] });
+    } catch (err: any) {
+      setPhotoError(err?.message || 'Error al enviar las fotos del repuesto');
+    } finally {
+      setSendingPhoto(false);
+    }
+  };
 
   // Scroll automático al último mensaje
   useEffect(() => {
@@ -347,7 +422,11 @@ export default function WhatsAppPage() {
                               ) : (
                                 <span className="text-blue-600 font-medium">Asesor:</span>
                               )}
-                              <span>{conv.ultimo_mensaje.contenido}</span>
+                              <span>
+                                {conv.ultimo_mensaje.tipo_mensaje === 'imagen'
+                                  ? `📷 ${conv.ultimo_mensaje.contenido || 'Foto de repuesto'}`
+                                  : conv.ultimo_mensaje.contenido}
+                              </span>
                             </p>
                           ) : (
                             <p className="text-[11px] text-slate-400 italic">
@@ -543,9 +622,28 @@ export default function WhatsAppPage() {
                             </div>
 
                             {/* Contenido del Mensaje */}
-                            <div className="whitespace-pre-wrap font-sans text-[12.5px] leading-relaxed">
-                              {msg.contenido}
-                            </div>
+                            {msg.tipo_mensaje === 'imagen' && msg.media_url && (
+                              <div className="mb-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setLightboxUrl(getDisplayMediaUrl(msg.media_url))}
+                                  className="block rounded-xl overflow-hidden border border-black/10 bg-slate-100 max-w-[260px] hover:opacity-95 transition"
+                                  title="Clic para ampliar imagen"
+                                >
+                                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                                  <img
+                                    src={getDisplayMediaUrl(msg.media_url)}
+                                    alt={msg.contenido || 'Foto de repuesto'}
+                                    className="max-h-60 w-auto object-cover"
+                                  />
+                                </button>
+                              </div>
+                            )}
+                            {msg.contenido && (
+                              <div className="whitespace-pre-wrap font-sans text-[12.5px] leading-relaxed">
+                                {msg.contenido}
+                              </div>
+                            )}
                           </div>
                         </div>
                       );
@@ -579,6 +677,16 @@ export default function WhatsAppPage() {
 
                   {/* Formulario de Envío */}
                   <form onSubmit={handleSendMessage} className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={openSkuPhotoModal}
+                      title="Enviar foto de repuesto"
+                      className="px-3 py-2.5 rounded-xl bg-[#EFF6FF] hover:bg-blue-100 border border-[#BFDBFE] text-[#1A5276] text-xs font-bold flex items-center gap-1.5 shrink-0 transition"
+                    >
+                      <ImageIcon className="w-4 h-4" />
+                      <span className="hidden sm:inline">Foto Repuesto</span>
+                    </button>
+
                     <div className="flex-1 relative">
                       <input
                         type="text"
@@ -824,6 +932,248 @@ export default function WhatsAppPage() {
             queryClient.invalidateQueries({ queryKey: ['conversaciones'] });
           }}
         />
+      )}
+
+      {/* Lightbox simple para imágenes en el chat */}
+      {lightboxUrl && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 bg-slate-900/80 backdrop-blur-sm"
+          onClick={() => setLightboxUrl(null)}
+        >
+          <div className="relative max-w-4xl max-h-[90vh]" onClick={(e) => e.stopPropagation()}>
+            <button
+              type="button"
+              onClick={() => setLightboxUrl(null)}
+              className="absolute -top-3 -right-3 p-1.5 rounded-full bg-white text-slate-700 shadow-lg hover:bg-slate-100"
+            >
+              <X className="w-4 h-4" />
+            </button>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={lightboxUrl}
+              alt="Imagen ampliada"
+              className="max-h-[85vh] max-w-full rounded-xl object-contain bg-white"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Modal: Enviar foto de repuesto */}
+      {skuPhotoModalOpen && selectedConv && (
+        <div
+          className="fixed inset-0 z-[60] flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm"
+          onClick={() => !sendingPhoto && setSkuPhotoModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-2xl bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl overflow-hidden max-h-[90vh] flex flex-col"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 border-b border-[#E2E8F0] bg-[#F8F9FA] flex items-center justify-between shrink-0">
+              <div>
+                <h3 className="text-sm font-bold text-[#2C3E50] flex items-center gap-2">
+                  <ImageIcon className="w-4 h-4 text-[#1A5276]" />
+                  Enviar Foto de Repuesto por WhatsApp
+                </h3>
+                <p className="text-[11px] text-[#7F8C8D]">
+                  Destino: {selectedConv.cliente?.nombre || `+${selectedConv.telefono}`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSkuPhotoModalOpen(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-600 hover:bg-slate-100"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-5 overflow-y-auto flex-1 space-y-4 text-xs">
+              {photoError && (
+                <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-700 font-medium">
+                  {photoError}
+                </div>
+              )}
+
+              {/* Buscador de SKUs */}
+              <div className="flex flex-col sm:flex-row gap-2.5 items-center">
+                <div className="relative flex-1 w-full">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    placeholder="Buscar repuesto por nombre, SKU o marca..."
+                    value={skuSearch}
+                    onChange={(e) => setSkuSearch(e.target.value)}
+                    className="w-full pl-9 pr-3 py-2 rounded-xl bg-[#F8F9FA] border border-[#E2E8F0] text-xs focus:outline-none focus:border-[#4A90E2] focus:bg-white"
+                  />
+                </div>
+                <label className="flex items-center gap-1.5 text-[11px] font-semibold text-[#2C3E50] shrink-0 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={onlyWithPhotos}
+                    onChange={(e) => setOnlyWithPhotos(e.target.checked)}
+                    className="accent-[#1A5276]"
+                  />
+                  Solo con fotos
+                </label>
+              </div>
+
+              {/* Lista de SKUs */}
+              <div className="max-h-48 overflow-y-auto border border-[#E2E8F0] rounded-xl divide-y divide-[#E2E8F0]">
+                {loadingSkusFoto ? (
+                  <div className="p-6 text-center text-[#7F8C8D]">
+                    <Loader2 className="w-5 h-5 animate-spin mx-auto mb-1" />
+                    Buscando repuestos...
+                  </div>
+                ) : (
+                  (() => {
+                    const filtered = onlyWithPhotos
+                      ? skusParaFoto.filter((s) => (s.imagenes?.length || 0) > 0)
+                      : skusParaFoto;
+                    if (filtered.length === 0) {
+                      return (
+                        <div className="p-6 text-center text-[#7F8C8D]">
+                          No se encontraron repuestos{onlyWithPhotos ? ' con fotos' : ''}.
+                        </div>
+                      );
+                    }
+                    return filtered.map((sku) => {
+                      const imgs = sku.imagenes || [];
+                      const principal = imgs.find((i) => i.es_principal) || imgs[0];
+                      const isPicked = pickedSku?.id === sku.id;
+                      return (
+                        <button
+                          key={sku.id}
+                          type="button"
+                          disabled={imgs.length === 0}
+                          onClick={() => handleSelectSkuForPhoto(sku)}
+                          className={`w-full text-left px-3 py-2.5 flex items-center gap-3 transition ${
+                            isPicked
+                              ? 'bg-[#EFF6FF]'
+                              : imgs.length === 0
+                                ? 'opacity-50 cursor-not-allowed bg-slate-50'
+                                : 'hover:bg-slate-50'
+                          }`}
+                        >
+                          <div className="w-10 h-10 rounded-lg overflow-hidden border border-[#E2E8F0] bg-[#F8F9FA] shrink-0 flex items-center justify-center">
+                            {principal ? (
+                              /* eslint-disable-next-line @next/next/no-img-element */
+                              <img
+                                src={getDisplaySkuImageUrl(principal)}
+                                alt={sku.nombre}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <ImageIcon className="w-4 h-4 text-slate-300" />
+                            )}
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p className="font-semibold text-[#2C3E50] truncate">{sku.nombre}</p>
+                            <p className="text-[10px] text-[#7F8C8D] font-mono">
+                              {sku.sku_interno} · {sku.marca} · ${Number(sku.precio_base).toFixed(2)}
+                            </p>
+                          </div>
+                          <span
+                            className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded shrink-0 ${
+                              imgs.length > 0
+                                ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
+                                : 'bg-slate-100 text-slate-400'
+                            }`}
+                          >
+                            {imgs.length} {imgs.length === 1 ? 'foto' : 'fotos'}
+                          </span>
+                        </button>
+                      );
+                    });
+                  })()
+                )}
+              </div>
+
+              {/* Selección de imágenes del SKU elegido + Caption */}
+              {pickedSku && (
+                <div className="space-y-3 pt-2 border-t border-[#E2E8F0]">
+                  <div className="flex items-center justify-between">
+                    <span className="font-bold text-[#2C3E50]">
+                      Selecciona las fotos a enviar ({selectedImgIds.length} seleccionada
+                      {selectedImgIds.length === 1 ? '' : 's'})
+                    </span>
+                    <span className="text-[10px] text-[#7F8C8D] font-mono">
+                      {pickedSku.sku_interno}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-3 sm:grid-cols-5 gap-2.5">
+                    {(pickedSku.imagenes || []).map((img) => {
+                      const active = selectedImgIds.includes(img.id);
+                      return (
+                        <button
+                          key={img.id}
+                          type="button"
+                          onClick={() => toggleImageSelection(img.id)}
+                          className={`relative aspect-square rounded-xl overflow-hidden border-2 transition ${
+                            active
+                              ? 'border-[#1A5276] ring-2 ring-[#1A5276]/20'
+                              : 'border-[#E2E8F0] opacity-70 hover:opacity-100'
+                          }`}
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={getDisplaySkuImageUrl(img)}
+                            alt={img.original_name}
+                            className="w-full h-full object-cover"
+                          />
+                          {active && (
+                            <span className="absolute top-1 right-1 w-5 h-5 rounded-full bg-[#1A5276] text-white flex items-center justify-center shadow">
+                              <Check className="w-3 h-3" />
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold text-[#2C3E50] mb-1">
+                      Pie de foto (se enviará en la primera imagen)
+                    </label>
+                    <textarea
+                      rows={3}
+                      value={photoCaption}
+                      onChange={(e) => setPhotoCaption(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-[#F8F9FA] border border-[#E2E8F0] text-xs focus:outline-none focus:border-[#4A90E2] focus:bg-white"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="px-6 py-3.5 border-t border-[#E2E8F0] bg-[#F8F9FA] flex justify-end gap-2.5 shrink-0">
+              <button
+                type="button"
+                disabled={sendingPhoto}
+                onClick={() => setSkuPhotoModalOpen(false)}
+                className="px-4 py-2 rounded-xl border border-[#E2E8F0] bg-white text-[#2C3E50] hover:bg-slate-50 font-semibold text-xs"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={sendingPhoto || !pickedSku || selectedImgIds.length === 0}
+                onClick={handleSendSkuPhotos}
+                className="px-4 py-2 rounded-xl bg-[#1A5276] hover:bg-[#154360] text-white font-bold text-xs flex items-center gap-1.5 disabled:opacity-50"
+              >
+                {sendingPhoto ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Send className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {sendingPhoto
+                    ? 'Enviando...'
+                    : `Enviar ${selectedImgIds.length || ''} foto${selectedImgIds.length === 1 ? '' : 's'}`}
+                </span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

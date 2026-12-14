@@ -191,6 +191,7 @@ export class OrdenCompraService {
       .leftJoinAndSelect('detalles.sku', 'sku')
       .leftJoinAndSelect('sku.compatibilidades', 'compatibilidades')
       .leftJoinAndSelect('oc.usuario', 'usuario')
+      .withDeleted()
       .leftJoinAndSelect('oc.compra', 'compra')
       .orderBy('oc.created_at', 'DESC')
       .addOrderBy('detalles.created_at', 'ASC')
@@ -217,6 +218,7 @@ export class OrdenCompraService {
   async findOne(id: string, repo = this.ordenCompraRepo): Promise<OrdenCompra> {
     const orden = await repo.findOne({
       where: { id },
+      withDeleted: true,
       relations: [
         'proveedor',
         'detalles',

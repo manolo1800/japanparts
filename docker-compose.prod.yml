@@ -86,6 +86,7 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-}
       MINIO_BUCKET: ${MINIO_BUCKET:-japonparts}
+      PUBLIC_MEDIA_BASE_URL: ${PUBLIC_MEDIA_BASE_URL:-https://tokugawa.mayorealo.com/media}
       JWT_SECRET: ${JWT_SECRET:-default_jwt_secret}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-default_refresh_secret}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-1h}
@@ -149,6 +150,7 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-}
       MINIO_BUCKET: ${MINIO_BUCKET:-japonparts}
+      PUBLIC_MEDIA_BASE_URL: ${PUBLIC_MEDIA_BASE_URL:-https://tokugawa.mayorealo.com/media}
       JWT_SECRET: ${JWT_SECRET:-default_jwt_secret}
       IS_DOCKER: "true"
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-10}

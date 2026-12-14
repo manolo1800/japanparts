@@ -5,12 +5,15 @@ import Link from 'next/link';
 import { useQuery } from '@tanstack/react-query';
 import { SkuSummary, PaginatedResult } from '@japonparts/shared';
 import { apiClient } from '../../../lib/api-client';
+import { getDisplaySkuImageUrl } from '../../../lib/utils';
+import { useAuth } from '../../../context/auth-context';
 import { Header } from '../../../components/header';
 import { AjusteStockModal } from '../../../components/ajuste-stock-modal';
 import { CompatibilidadModal } from '../../../components/compatibilidad-modal';
 import { PublicacionModal } from '../../../components/publicacion-modal';
 import { EditarSkuModal } from '../../../components/editar-sku-modal';
 import { SugerirPrecioModal } from '../../../components/sugerir-precio-modal';
+import { SkuImagenesCarouselModal } from '../../../components/sku-imagenes-carousel-modal';
 import {
   Search,
   Car,
@@ -21,9 +24,13 @@ import {
   ChevronRight,
   Pencil,
   Sparkles,
+  Image as ImageIcon,
+  ZoomIn,
+  Trash2,
 } from 'lucide-react';
 
 export default function InventarioPage() {
+  const { isAdmin } = useAuth();
   const [search, setSearch] = useState('');
   const [marcaFilter, setMarcaFilter] = useState('');
   const [bajoStockFilter, setBajoStockFilter] = useState(false);
@@ -35,6 +42,10 @@ export default function InventarioPage() {
   const [compatModalSku, setCompatModalSku] = useState<SkuSummary | null>(null);
   const [pubModalSku, setPubModalSku] = useState<SkuSummary | null>(null);
   const [sugerirModalSku, setSugerirModalSku] = useState<SkuSummary | null>(null);
+  const [carouselSku, setCarouselSku] = useState<SkuSummary | null>(null);
+  const [deleteTargetSku, setDeleteTargetSku] = useState<SkuSummary | null>(null);
+  const [deletingSku, setDeletingSku] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const { data, isLoading, refetch } = useQuery<PaginatedResult<SkuSummary>>({
     queryKey: ['skus', search, marcaFilter, bajoStockFilter, page],
@@ -56,6 +67,21 @@ export default function InventarioPage() {
 
   // Estadísticas rápidas
   const totalCriticos = skus.filter((s) => s.stock_actual <= s.stock_minimo).length;
+
+  const handleConfirmDeleteSku = async () => {
+    if (!deleteTargetSku) return;
+    setDeletingSku(true);
+    setDeleteError(null);
+    try {
+      await apiClient.delete(`/sku/${deleteTargetSku.id}`);
+      setDeleteTargetSku(null);
+      refetch();
+    } catch (err: any) {
+      setDeleteError(err?.message || 'Error al eliminar el SKU');
+    } finally {
+      setDeletingSku(false);
+    }
+  };
 
   return (
     <div className="pb-16 min-h-full">
@@ -153,6 +179,7 @@ export default function InventarioPage() {
             <table className="w-full text-left text-xs">
               <thead className="bg-[#F8F9FA] text-[#7F8C8D] uppercase tracking-wider text-[10px] font-bold border-b border-[#E2E8F0]">
                 <tr>
+                  <th className="py-3.5 px-3 text-center w-16">Imagen</th>
                   <th className="py-3.5 px-4">SKU / Marca</th>
                   <th className="py-3.5 px-4">Descripción Pieza</th>
                   <th className="py-3.5 px-4 text-center">Stock Actual</th>
@@ -166,14 +193,14 @@ export default function InventarioPage() {
               <tbody className="divide-y divide-[#E2E8F0] font-medium">
                 {isLoading ? (
                   <tr>
-                    <td colSpan={8} className="py-12 text-center text-[#7F8C8D]">
+                    <td colSpan={9} className="py-12 text-center text-[#7F8C8D]">
                       <div className="w-8 h-8 border-3 border-[#1A5276] border-t-transparent rounded-full animate-spin mx-auto mb-2" />
                       Cargando inventario de repuestos...
                     </td>
                   </tr>
                 ) : skus.length === 0 ? (
                   <tr>
-                    <td colSpan={8} className="py-12 text-center text-[#7F8C8D]">
+                    <td colSpan={9} className="py-12 text-center text-[#7F8C8D]">
                       No se encontraron repuestos con los filtros indicados.
                     </td>
                   </tr>
@@ -181,12 +208,50 @@ export default function InventarioPage() {
                   skus.map((sku) => {
                     const isCritico = sku.stock_actual <= sku.stock_minimo;
                     const isAgotado = sku.stock_actual <= 0;
+                    const imagenes = sku.imagenes || [];
+                    const principal =
+                      imagenes.find((img) => img.es_principal) || imagenes[0] || null;
 
                     return (
                       <tr
                         key={sku.id}
                         className="hover:bg-[#F8FBFF] transition group"
                       >
+                        {/* Thumbnail */}
+                        <td className="py-3 px-3 text-center whitespace-nowrap">
+                          {principal ? (
+                            <button
+                              type="button"
+                              onClick={() => setCarouselSku(sku)}
+                              className="relative w-11 h-11 rounded-lg overflow-hidden border border-[#E2E8F0] bg-[#F8F9FA] inline-flex items-center justify-center group/img hover:border-[#1A5276] transition shadow-xs"
+                              title={`Ver galería (${imagenes.length} ${imagenes.length === 1 ? 'imagen' : 'imágenes'})`}
+                            >
+                              {/* eslint-disable-next-line @next/next/no-img-element */}
+                              <img
+                                src={getDisplaySkuImageUrl(principal)}
+                                alt={sku.nombre}
+                                className="w-full h-full object-cover"
+                              />
+                              <span className="absolute inset-0 bg-slate-900/40 opacity-0 group-hover/img:opacity-100 transition flex items-center justify-center">
+                                <ZoomIn className="w-4 h-4 text-white" />
+                              </span>
+                              {imagenes.length > 1 && (
+                                <span className="absolute bottom-0.5 right-0.5 text-[9px] font-mono font-bold bg-slate-900/80 text-white px-1 rounded leading-tight">
+                                  +{imagenes.length - 1}
+                                </span>
+                              )}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setEditModalSku(sku)}
+                              className="w-11 h-11 rounded-lg border border-dashed border-[#CBD5E1] bg-[#F8F9FA] hover:border-[#4A90E2] hover:bg-[#EFF6FF] inline-flex flex-col items-center justify-center text-[#95A5A6] hover:text-[#1A5276] transition"
+                              title="Sin foto — clic para agregar imágenes"
+                            >
+                              <ImageIcon className="w-4 h-4" />
+                            </button>
+                          )}
+                        </td>
                         {/* SKU & Brand */}
                         <td className="py-4 px-4 whitespace-nowrap">
                           <div className="flex items-center gap-2">
@@ -304,6 +369,19 @@ export default function InventarioPage() {
                               Ajustar
                             </button>
 
+                            {isAdmin && (
+                              <button
+                                onClick={() => {
+                                  setDeleteError(null);
+                                  setDeleteTargetSku(sku);
+                                }}
+                                className="p-1.5 rounded-lg bg-[#F8F9FA] hover:bg-red-50 text-[#7F8C8D] hover:text-red-600 border border-[#E2E8F0] hover:border-red-200 transition"
+                                title="Eliminar SKU (borrado suave)"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+
                             <Link
                               href={`/inventario/${sku.id}`}
                               className="p-1.5 rounded-lg text-[#7F8C8D] hover:text-[#1A5276] hover:bg-[#EFF6FF] transition"
@@ -384,6 +462,63 @@ export default function InventarioPage() {
         onClose={() => setSugerirModalSku(null)}
         onSuccess={() => refetch()}
       />
+
+      {carouselSku && (
+        <SkuImagenesCarouselModal
+          sku={carouselSku}
+          onClose={() => setCarouselSku(null)}
+        />
+      )}
+
+      {/* Modal Confirmación Soft Delete SKU */}
+      {deleteTargetSku && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm"
+          onClick={() => !deletingSku && setDeleteTargetSku(null)}
+        >
+          <div
+            className="w-full max-w-md bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 border-b border-[#E2E8F0] bg-red-50 flex items-center gap-2.5">
+              <Trash2 className="w-4 h-4 text-red-600 shrink-0" />
+              <h3 className="text-sm font-bold text-red-900">Eliminar SKU del catálogo activo</h3>
+            </div>
+            <div className="p-6 space-y-3 text-xs text-[#2C3E50]">
+              <p>
+                ¿Seguro que deseas eliminar{' '}
+                <strong className="font-mono text-[#1A5276]">{deleteTargetSku.sku_interno}</strong> —{' '}
+                <strong>{deleteTargetSku.nombre}</strong>?
+              </p>
+              <p className="text-[#7F8C8D] bg-[#F8F9FA] p-3 rounded-xl border border-[#E2E8F0]">
+                Este repuesto se ocultará del catálogo activo, POS y búsquedas del bot, pero se
+                conservará intacto en el historial de órdenes, facturas, compras y movimientos.
+              </p>
+              {deleteError && (
+                <p className="text-red-600 font-semibold">{deleteError}</p>
+              )}
+            </div>
+            <div className="px-6 py-3.5 border-t border-[#E2E8F0] bg-[#F8F9FA] flex justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={deletingSku}
+                onClick={() => setDeleteTargetSku(null)}
+                className="px-4 py-2 rounded-xl border border-[#E2E8F0] bg-white text-[#2C3E50] hover:bg-slate-50 font-semibold text-xs transition"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={deletingSku}
+                onClick={handleConfirmDeleteSku}
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs shadow-sm transition disabled:opacity-50"
+              >
+                {deletingSku ? 'Eliminando...' : 'Sí, eliminar del catálogo'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

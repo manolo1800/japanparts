@@ -9,6 +9,7 @@ import { Sku } from '../entities/sku.entity';
 import { CreateSkuDto, UpdateSkuDto, SkuFilterDto } from './dto/sku.dto';
 import { PaginatedResult, SugerirPrecioPayload, SugerirPrecioResponse } from '@japonparts/shared';
 import { DeepSeekService } from '../integrations/deepseek/deepseek.service';
+import { SkuImagenService } from './sku-imagen.service';
 
 @Injectable()
 export class SkuService {
@@ -16,6 +17,7 @@ export class SkuService {
     @InjectRepository(Sku)
     private skuRepository: Repository<Sku>,
     private readonly deepSeekService: DeepSeekService,
+    private readonly skuImagenService: SkuImagenService,
   ) {}
 
   async create(createSkuDto: CreateSkuDto): Promise<Sku> {
@@ -34,7 +36,9 @@ export class SkuService {
       sku_interno: createSkuDto.sku_interno.toUpperCase().trim(),
     });
 
-    return await this.skuRepository.save(sku);
+    const saved = await this.skuRepository.save(sku);
+    saved.imagenes = [];
+    return saved;
   }
 
   async findAll(filter: SkuFilterDto): Promise<PaginatedResult<Sku>> {
@@ -46,6 +50,7 @@ export class SkuService {
       .createQueryBuilder('sku')
       .leftJoinAndSelect('sku.compatibilidades', 'compatibilidad')
       .leftJoinAndSelect('sku.publicaciones', 'publicacion')
+      .leftJoinAndSelect('sku.imagenes', 'imagen')
       .orderBy('sku.created_at', 'DESC')
       .addOrderBy('compatibilidad.created_at', 'ASC');
 
@@ -71,6 +76,7 @@ export class SkuService {
     }
 
     const [items, total] = await qb.skip(skip).take(limit).getManyAndCount();
+    items.forEach((i) => this.skuImagenService.enriquecerSku(i));
 
     return {
       items,
@@ -84,7 +90,7 @@ export class SkuService {
   async findOne(id: string): Promise<Sku> {
     const sku = await this.skuRepository.findOne({
       where: { id },
-      relations: ['compatibilidades', 'publicaciones', 'publicaciones.cuenta'],
+      relations: ['compatibilidades', 'publicaciones', 'publicaciones.cuenta', 'imagenes'],
       order: {
         compatibilidades: {
           created_at: 'ASC',
@@ -96,19 +102,22 @@ export class SkuService {
       throw new NotFoundException(`SKU con ID '${id}' no encontrado`);
     }
 
+    this.skuImagenService.enriquecerSku(sku);
     return sku;
   }
 
   async findBySkuInterno(sku_interno: string): Promise<Sku | null> {
-    return await this.skuRepository.findOne({
+    const found = await this.skuRepository.findOne({
       where: { sku_interno: sku_interno.toUpperCase().trim() },
-      relations: ['compatibilidades', 'publicaciones'],
+      relations: ['compatibilidades', 'publicaciones', 'imagenes'],
       order: {
         compatibilidades: {
           created_at: 'ASC',
         },
       },
     });
+    if (found) this.skuImagenService.enriquecerSku(found);
+    return found;
   }
 
   async update(id: string, updateSkuDto: UpdateSkuDto): Promise<Sku> {
@@ -165,8 +174,12 @@ export class SkuService {
   }
 
   async remove(id: string): Promise<void> {
+    // Borrado suave: oculta el SKU pero conserva trazabilidad (órdenes, compras, movimientos)
+    // y sus imágenes en MinIO / sku_imagen.
     const sku = await this.findOne(id);
-    await this.skuRepository.remove(sku);
+    sku.activo = false;
+    await this.skuRepository.save(sku);
+    await this.skuRepository.softRemove(sku);
   }
 
   async sugerirPrecio(

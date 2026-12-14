@@ -38,6 +38,7 @@ import {
   Mensaje,
   OrdenCompra,
   OrdenCompraDetalle,
+  SkuImagen,
 } from './entities';
 
 @Module({
@@ -78,10 +79,12 @@ import {
             Mensaje,
             OrdenCompra,
             OrdenCompraDetalle,
+            SkuImagen,
           ],
           synchronize: false,
           migrations: [path.join(__dirname, 'database/migrations/*{.ts,.js}')],
-          migrationsRun: false,
+          // Ejecuta migraciones pendientes durante dataSource.initialize(), antes de cualquier onModuleInit
+          migrationsRun: config.get<string>('RUN_MIGRATIONS') !== 'false',
           logging: false,
         };
       },

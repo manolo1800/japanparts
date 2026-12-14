@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState } from 'react';
-import { useParams } from 'next/navigation';
+import { useParams, useRouter } from 'next/navigation';
 import { useQuery } from '@tanstack/react-query';
 import {
   SkuSummary,
@@ -12,11 +12,14 @@ import {
   MERCADOLIBRE_COMMISSION_RATE,
 } from '@japonparts/shared';
 import { apiClient } from '../../../../lib/api-client';
+import { getDisplaySkuImageUrl, getPublicSkuImageUrl } from '../../../../lib/utils';
+import { useAuth } from '../../../../context/auth-context';
 import { Header } from '../../../../components/header';
 import { AjusteStockModal } from '../../../../components/ajuste-stock-modal';
 import { CompatibilidadModal } from '../../../../components/compatibilidad-modal';
 import { PublicacionModal } from '../../../../components/publicacion-modal';
 import { EditarSkuModal } from '../../../../components/editar-sku-modal';
+import { SkuImagenesCarouselModal } from '../../../../components/sku-imagenes-carousel-modal';
 import {
   ArrowLeft,
   SlidersHorizontal,
@@ -32,11 +35,18 @@ import {
   Clock,
   User,
   Pencil,
+  Image as ImageIcon,
+  Copy,
+  Check,
+  Star,
+  ZoomIn,
 } from 'lucide-react';
 import Link from 'next/link';
 
 export default function SkuDetailPage() {
   const params = useParams();
+  const router = useRouter();
+  const { isAdmin } = useAuth();
   const id = params.id as string;
 
   const [activeTab, setActiveTab] = useState<'info' | 'compat' | 'pubs' | 'history'>('info');
@@ -46,6 +56,11 @@ export default function SkuDetailPage() {
   const [isCompatModalOpen, setIsCompatModalOpen] = useState(false);
   const [isPubModalOpen, setIsPubModalOpen] = useState(false);
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
+  const [carouselIndex, setCarouselIndex] = useState<number | null>(null);
+  const [copiedFeedback, setCopiedFeedback] = useState<string | null>(null);
+  const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
+  const [deletingSku, setDeletingSku] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
 
   // Queries
   const { data: sku, isLoading: isSkuLoading, refetch: refetchSku } = useQuery<SkuSummary>({
@@ -99,6 +114,28 @@ export default function SkuDetailPage() {
       refetchSku();
     } catch (err: any) {
       alert(err.message || 'Error al eliminar');
+    }
+  };
+
+  const handleCopyUrls = async (text: string, label: string) => {
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedFeedback(label);
+      setTimeout(() => setCopiedFeedback(null), 2200);
+    } catch {
+      alert('No se pudo copiar al portapapeles');
+    }
+  };
+
+  const handleSoftDeleteSku = async () => {
+    setDeletingSku(true);
+    setDeleteError(null);
+    try {
+      await apiClient.delete(`/sku/${id}`);
+      router.push('/inventario');
+    } catch (err: any) {
+      setDeleteError(err?.message || 'No se pudo eliminar el SKU');
+      setDeletingSku(false);
     }
   };
 
@@ -171,6 +208,20 @@ export default function SkuDetailPage() {
               <Share2 className="w-3.5 h-3.5" />
               <span>+ Publicación</span>
             </button>
+
+            {isAdmin && (
+              <button
+                onClick={() => {
+                  setDeleteError(null);
+                  setIsDeleteModalOpen(true);
+                }}
+                className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white hover:bg-red-50 border border-red-200 text-red-600 text-xs font-semibold shadow-sm transition"
+                title="Eliminar SKU (borrado suave)"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+                <span>Eliminar</span>
+              </button>
+            )}
           </div>
         </div>
 
@@ -271,7 +322,112 @@ export default function SkuDetailPage() {
 
         {/* Tab 1: Info General */}
         {activeTab === 'info' && (
-          <div className="bg-white p-6 rounded-2xl border border-[#E2E8F0] shadow-sm grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div className="space-y-6">
+            {/* Galería de Imágenes del SKU */}
+            <div className="bg-white p-6 rounded-2xl border border-[#E2E8F0] shadow-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                <div className="flex items-center gap-2">
+                  <ImageIcon className="w-4 h-4 text-[#1A5276]" />
+                  <h3 className="text-sm font-bold text-[#2C3E50] uppercase tracking-wider">
+                    Galería de Imágenes ({sku.imagenes?.length || 0} / 5)
+                  </h3>
+                </div>
+                <div className="flex items-center gap-2">
+                  {copiedFeedback && (
+                    <span className="text-[11px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-1 rounded-lg flex items-center gap-1">
+                      <Check className="w-3 h-3" /> {copiedFeedback}
+                    </span>
+                  )}
+                  {(sku.imagenes?.length || 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleCopyUrls(
+                          (sku.imagenes || []).map((i) => getPublicSkuImageUrl(i)).join(','),
+                          'URLs copiadas para ML',
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#F8F9FA] hover:bg-slate-100 border border-[#E2E8F0] text-[#2C3E50] text-xs font-semibold transition"
+                    >
+                      <Copy className="w-3.5 h-3.5 text-[#1A5276]" />
+                      <span>Copiar URLs (ML)</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setIsEditModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#EFF6FF] hover:bg-blue-100 border border-[#BFDBFE] text-[#1A5276] text-xs font-bold transition"
+                  >
+                    <Pencil className="w-3 h-3" />
+                    <span>Gestionar Imágenes</span>
+                  </button>
+                </div>
+              </div>
+
+              {(sku.imagenes?.length || 0) === 0 ? (
+                <div className="py-8 text-center rounded-xl border border-dashed border-[#CBD5E1] bg-[#F8F9FA] text-xs text-[#7F8C8D]">
+                  Este repuesto no tiene imágenes cargadas aún.{' '}
+                  <button
+                    type="button"
+                    onClick={() => setIsEditModalOpen(true)}
+                    className="text-[#1A5276] font-bold hover:underline"
+                  >
+                    Agregar fotos
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
+                  {(sku.imagenes || []).map((img, idx) => (
+                    <div
+                      key={img.id}
+                      className={`group relative rounded-xl overflow-hidden border bg-[#F8F9FA] ${
+                        img.es_principal
+                          ? 'border-amber-400 ring-1 ring-amber-300'
+                          : 'border-[#E2E8F0]'
+                      }`}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => setCarouselIndex(idx)}
+                        className="block w-full aspect-square relative overflow-hidden"
+                      >
+                        {/* eslint-disable-next-line @next/next/no-img-element */}
+                        <img
+                          src={getDisplaySkuImageUrl(img)}
+                          alt={img.original_name}
+                          className="w-full h-full object-cover"
+                        />
+                        <span className="absolute inset-0 bg-slate-900/35 opacity-0 group-hover:opacity-100 transition flex items-center justify-center">
+                          <ZoomIn className="w-5 h-5 text-white" />
+                        </span>
+                        {img.es_principal && (
+                          <span className="absolute top-1.5 left-1.5 text-[9px] font-bold bg-amber-400 text-white px-1.5 py-0.5 rounded flex items-center gap-0.5">
+                            <Star className="w-2.5 h-2.5 fill-white" /> Principal
+                          </span>
+                        )}
+                      </button>
+                      <div className="px-2 py-1.5 bg-white border-t border-[#E2E8F0] flex items-center justify-between gap-1">
+                        <span className="text-[10px] font-mono text-[#7F8C8D] truncate">
+                          {img.ancho}×{img.alto}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleCopyUrls(getPublicSkuImageUrl(img), 'URL copiada')
+                          }
+                          className="p-1 rounded hover:bg-slate-100 text-[#7F8C8D] hover:text-[#1A5276]"
+                          title="Copiar URL pública"
+                        >
+                          <Copy className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="bg-white p-6 rounded-2xl border border-[#E2E8F0] shadow-sm grid grid-cols-1 md:grid-cols-2 gap-6">
             <div className="space-y-4">
               <div className="flex items-center justify-between">
                 <h3 className="text-sm font-bold text-[#2C3E50] uppercase tracking-wider">
@@ -348,6 +504,7 @@ export default function SkuDetailPage() {
                   </p>
                 </div>
               </div>
+            </div>
             </div>
           </div>
         )}
@@ -659,6 +816,61 @@ export default function SkuDetailPage() {
           refetchSku();
         }}
       />
+
+      {carouselIndex !== null && (sku.imagenes?.length || 0) > 0 && (
+        <SkuImagenesCarouselModal
+          sku={sku}
+          initialIndex={carouselIndex}
+          onClose={() => setCarouselIndex(null)}
+        />
+      )}
+
+      {isDeleteModalOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/60 backdrop-blur-sm"
+          onClick={() => !deletingSku && setIsDeleteModalOpen(false)}
+        >
+          <div
+            className="w-full max-w-md bg-white rounded-2xl border border-[#E2E8F0] shadow-2xl overflow-hidden"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="px-6 py-4 border-b border-[#E2E8F0] bg-red-50 flex items-center gap-2.5">
+              <Trash2 className="w-4 h-4 text-red-600 shrink-0" />
+              <h3 className="text-sm font-bold text-red-900">Eliminar SKU del catálogo activo</h3>
+            </div>
+            <div className="p-6 space-y-3 text-xs text-[#2C3E50]">
+              <p>
+                ¿Seguro que deseas eliminar{' '}
+                <strong className="font-mono text-[#1A5276]">{sku.sku_interno}</strong> —{' '}
+                <strong>{sku.nombre}</strong>?
+              </p>
+              <p className="text-[#7F8C8D] bg-[#F8F9FA] p-3 rounded-xl border border-[#E2E8F0]">
+                Este repuesto se ocultará del catálogo activo, pero se conservará en el historial de
+                órdenes y facturas.
+              </p>
+              {deleteError && <p className="text-red-600 font-semibold">{deleteError}</p>}
+            </div>
+            <div className="px-6 py-3.5 border-t border-[#E2E8F0] bg-[#F8F9FA] flex justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={deletingSku}
+                onClick={() => setIsDeleteModalOpen(false)}
+                className="px-4 py-2 rounded-xl border border-[#E2E8F0] bg-white text-[#2C3E50] hover:bg-slate-50 font-semibold text-xs transition"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                disabled={deletingSku}
+                onClick={handleSoftDeleteSku}
+                className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white font-bold text-xs shadow-sm transition disabled:opacity-50"
+              >
+                {deletingSku ? 'Eliminando...' : 'Sí, eliminar del catálogo'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

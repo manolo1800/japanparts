@@ -3,6 +3,7 @@
 import React, { useState, useEffect } from 'react';
 import { SkuSummary } from '@japonparts/shared';
 import { apiClient } from '../lib/api-client';
+import { SkuImagenesUploader } from './sku-imagenes-uploader';
 import {
   X,
   Pencil,
@@ -14,6 +15,7 @@ import {
   Package,
   MapPin,
   FileText,
+  Image as ImageIcon,
 } from 'lucide-react';
 
 interface EditarSkuModalProps {
@@ -317,6 +319,20 @@ export function EditarSkuModal({
                 onChange={(e) => setDescripcion(e.target.value)}
                 placeholder="Especificaciones técnicas, notas del repuesto, aplicaciones..."
                 className="w-full px-3 py-2 rounded-xl bg-[#F8F9FA] border border-[#E2E8F0] text-[#2C3E50] text-xs focus:outline-none focus:border-[#4A90E2] focus:bg-white transition"
+              />
+            </div>
+
+            {/* Section 5: Galería de Imágenes */}
+            <div>
+              <div className="flex items-center gap-1.5 font-bold text-[#2C3E50] uppercase tracking-wider text-[11px] mb-3 pb-1 border-b border-slate-100">
+                <ImageIcon className="w-3.5 h-3.5 text-[#1A5276]" />
+                <span>Galería de Imágenes (Opcional — máx. 5)</span>
+              </div>
+              <SkuImagenesUploader
+                mode="edicion"
+                skuId={sku.id}
+                initialImages={sku.imagenes}
+                onImagesChange={(imgs) => onSuccess({ ...sku, imagenes: imgs })}
               />
             </div>
           </div>

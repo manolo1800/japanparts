@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit, ServiceUnavailableException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as Minio from 'minio';
 import * as fs from 'fs';
@@ -86,5 +86,65 @@ export class StorageService implements OnModuleInit {
       stream.on('end', () => resolve(Buffer.concat(chunks)));
       stream.on('error', reject);
     });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Imágenes de SKU (prefijo skus/<skuId>/)
+  // ---------------------------------------------------------------------------
+
+  async uploadSkuImage(
+    buffer: Buffer,
+    skuId: string,
+    filename: string,
+    mimeType: string,
+  ): Promise<{ objectKey: string; filename: string }> {
+    const objectKey = `skus/${skuId}/${filename}`;
+    try {
+      await this.minioClient.putObject(this.bucket, objectKey, buffer, buffer.length, {
+        'Content-Type': mimeType,
+      });
+      return { objectKey, filename };
+    } catch (error) {
+      this.logger.error(`Error al subir imagen de SKU a MinIO: ${error.message}`);
+      throw new ServiceUnavailableException(
+        'No se pudo guardar la imagen en el almacenamiento. Intenta nuevamente.',
+      );
+    }
+  }
+
+  async getFileStreamWithMeta(objectName: string): Promise<{
+    stream: NodeJS.ReadableStream;
+    contentType: string;
+    size: number;
+    etag: string;
+  }> {
+    const stat = await this.minioClient.statObject(this.bucket, objectName);
+    const stream = await this.minioClient.getObject(this.bucket, objectName);
+    const meta = (stat.metaData || {}) as Record<string, string>;
+    return {
+      stream,
+      contentType: meta['content-type'] || 'application/octet-stream',
+      size: stat.size,
+      etag: stat.etag,
+    };
+  }
+
+  async deleteObject(objectName: string): Promise<void> {
+    try {
+      await this.minioClient.removeObject(this.bucket, objectName);
+    } catch (error) {
+      this.logger.warn(`No se pudo borrar objeto ${objectName}: ${error.message}`);
+    }
+  }
+
+  buildPublicSkuImageUrl(skuId: string, filename: string): string {
+    const base = (
+      this.configService.get<string>('PUBLIC_MEDIA_BASE_URL') || 'http://localhost:3005/media'
+    ).replace(/\/+$/, '');
+    return `${base}/skus/${skuId}/${filename}`;
+  }
+
+  buildRelativeSkuImageUrl(skuId: string, filename: string): string {
+    return `/media/skus/${skuId}/${filename}`;
   }
 }

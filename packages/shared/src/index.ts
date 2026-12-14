@@ -203,6 +203,53 @@ export interface AuthTokens {
   user: UserSummary;
 }
 
+export const SKU_MAX_IMAGES = 5;
+
+export interface SkuImagenSummary {
+  id: string;
+  sku_id: string;
+  filename: string;
+  original_name: string;
+  url_publica: string;
+  url_relativa: string;
+  mime_type: string;
+  tamano_bytes: number;
+  ancho: number;
+  alto: number;
+  orden: number;
+  es_principal: boolean;
+  procesada: boolean;
+  formato_original?: string | null;
+  motivos_procesamiento: string[];
+  created_at: string;
+}
+
+export interface AnalisisImagenMetadata {
+  formato: string;
+  mimeType: string;
+  ancho: number;
+  alto: number;
+  tamano_bytes: number;
+  espacio_color: string;
+  orientacion_exif: number;
+}
+
+export interface AnalisisImagenItem {
+  index: number;
+  originalName: string;
+  valido: boolean;
+  requiere_procesamiento: boolean;
+  motivos: string[];
+  acciones_previstas: string[];
+  metadata_original: AnalisisImagenMetadata | null;
+  advertencia: string | null;
+}
+
+export interface AnalisisImagenesResponse {
+  items: AnalisisImagenItem[];
+  requiere_confirmacion: boolean;
+}
+
 export interface SkuSummary {
   id: string;
   sku_interno: string;
@@ -218,6 +265,8 @@ export interface SkuSummary {
   activo: boolean;
   created_at: string;
   updated_at: string;
+  deleted_at?: string | null;
+  imagenes?: SkuImagenSummary[];
   compatibilidades?: CompatibilidadSummary[];
   publicaciones?: PublicacionSummary[];
 }
@@ -599,6 +648,9 @@ export interface MensajeSummary {
   estado_envio?: EstadoEnvioMensaje;
   intentos_envio?: number;
   error_envio?: string | null;
+  tipo_mensaje?: 'texto' | 'imagen';
+  media_url?: string | null;
+  sku_id?: string | null;
 }
 
 export interface ConversacionSummary {
