@@ -86,7 +86,17 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-}
       MINIO_BUCKET: ${MINIO_BUCKET:-japonparts}
+      MINIO_USE_SSL: ${MINIO_USE_SSL:-false}
       PUBLIC_MEDIA_BASE_URL: ${PUBLIC_MEDIA_BASE_URL:-https://tokugawa.mayorealo.com/media}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-chat}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      WHATSAPP_SESSION_PATH: ${WHATSAPP_SESSION_PATH:-/data/whatsapp-sessions}
       JWT_SECRET: ${JWT_SECRET:-default_jwt_secret}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET:-default_refresh_secret}
       JWT_EXPIRES_IN: ${JWT_EXPIRES_IN:-1h}
@@ -150,7 +160,17 @@ services:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:-}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-}
       MINIO_BUCKET: ${MINIO_BUCKET:-japonparts}
+      MINIO_USE_SSL: ${MINIO_USE_SSL:-false}
       PUBLIC_MEDIA_BASE_URL: ${PUBLIC_MEDIA_BASE_URL:-https://tokugawa.mayorealo.com/media}
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      DEEPSEEK_BASE_URL: ${DEEPSEEK_BASE_URL:-https://api.deepseek.com}
+      DEEPSEEK_MODEL: ${DEEPSEEK_MODEL:-deepseek-chat}
+      SMTP_HOST: ${SMTP_HOST:-}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USER: ${SMTP_USER:-}
+      SMTP_PASS: ${SMTP_PASS:-}
+      MAIL_FROM: ${MAIL_FROM:-}
+      WHATSAPP_SESSION_PATH: ${WHATSAPP_SESSION_PATH:-/data/whatsapp-sessions}
       JWT_SECRET: ${JWT_SECRET:-default_jwt_secret}
       IS_DOCKER: "true"
       WORKER_CONCURRENCY: ${WORKER_CONCURRENCY:-10}

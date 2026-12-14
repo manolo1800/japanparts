@@ -830,9 +830,13 @@ Normas clave:
           if (m.rol === MessageRole.USER && m.contenido === ultimoMensaje) {
             continue;
           }
+          const content =
+            m.contenido?.trim() ||
+            (m.tipo_mensaje === 'imagen' ? '[Imagen de repuesto enviada]' : '');
+          if (!content) continue;
           messages.push({
             role: m.rol === MessageRole.USER ? 'user' : 'assistant',
-            content: m.contenido,
+            content,
           });
         }
 
@@ -858,20 +862,6 @@ Normas clave:
           iterations < maxToolIterations
         ) {
           iterations++;
-          const toolCall = currentCompletion.tool_calls[0] as any;
-          const name = toolCall.function?.name;
-          let args: any = {};
-          try {
-            args = JSON.parse(toolCall.function?.arguments || '{}');
-          } catch {
-            args = {};
-          }
-
-          this.logger.log(
-            `DeepSeek invocó tool [iteración ${iterations}]: ${name} con args: ${JSON.stringify(args)}`,
-          );
-
-          const toolResult = await this.ejecutarTool(name, args, conv);
 
           messages.push({
             role: 'assistant',
@@ -882,11 +872,28 @@ Normas clave:
               : {}),
           });
 
-          messages.push({
-            role: 'tool',
-            tool_call_id: toolCall.id,
-            content: JSON.stringify(toolResult),
-          });
+          for (const rawToolCall of currentCompletion.tool_calls) {
+            const toolCall = rawToolCall as any;
+            const name = toolCall.function?.name;
+            let args: any = {};
+            try {
+              args = JSON.parse(toolCall.function?.arguments || '{}');
+            } catch {
+              args = {};
+            }
+
+            this.logger.log(
+              `DeepSeek invocó tool [iteración ${iterations}]: ${name} con args: ${JSON.stringify(args)}`,
+            );
+
+            const toolResult = await this.ejecutarTool(name, args, conv);
+
+            messages.push({
+              role: 'tool',
+              tool_call_id: toolCall.id,
+              content: JSON.stringify(toolResult),
+            });
+          }
 
           const isLast = iterations >= maxToolIterations;
           currentCompletion = await this.deepSeekService.chatCompletion({
