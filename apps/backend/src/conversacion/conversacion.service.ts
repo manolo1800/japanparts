@@ -39,7 +39,7 @@ export class ConversacionService implements OnModuleInit {
       function: {
         name: 'buscar_repuesto',
         description:
-          'Busca repuestos automotrices en el inventario por texto (nombre, descripción, código o marca), marca de vehículo, modelo o año.',
+          'Busca repuestos automotrices en el inventario por texto (nombre, descripción, código o marca), marca de vehículo, modelo o año. Incluye precio, stock y ubicación/sede del inventario.',
         parameters: {
           type: 'object',
           properties: {
@@ -59,6 +59,10 @@ export class ConversacionService implements OnModuleInit {
               type: 'number',
               description: 'Año de fabricación del vehículo (ej: 2012)',
             },
+            ubicacion: {
+              type: 'string',
+              description: 'Ciudad, zona o sede opcional para priorizar resultados cercanos',
+            },
           },
           required: ['query'],
         },
@@ -69,7 +73,7 @@ export class ConversacionService implements OnModuleInit {
       function: {
         name: 'consultar_disponibilidad',
         description:
-          'Consulta el stock exacto en inventario, descripción y precio de venta de un repuesto según su SKU o código.',
+          'Consulta el stock exacto en inventario, ubicación/sede del stock, descripción y precio de venta de un repuesto según su SKU o código.',
         parameters: {
           type: 'object',
           properties: {
@@ -80,6 +84,36 @@ export class ConversacionService implements OnModuleInit {
             sku_interno: {
               type: 'string',
               description: 'Código interno de la pieza (ej: TOY-PAS-001)',
+            },
+          },
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
+        name: 'consultar_ubicaciones_stock',
+        description:
+          'Consulta las ubicaciones o sedes donde se encuentra el stock disponible (para un repuesto específico o listando todas las sedes con inventario) con el fin de indicar al cliente cuál es la sede más cercana.',
+        parameters: {
+          type: 'object',
+          properties: {
+            sku_id: {
+              type: 'string',
+              description: 'Identificador único UUID del SKU si se conoce',
+            },
+            sku_interno: {
+              type: 'string',
+              description: 'Código interno de la pieza (ej: TOY-PAS-001)',
+            },
+            query: {
+              type: 'string',
+              description:
+                'Nombre, marca o palabra clave del repuesto para consultar en qué sedes/ubicaciones hay stock. Si se omite junto con sku_id y sku_interno, devuelve todas las ubicaciones/sedes con inventario.',
+            },
+            solo_disponibles: {
+              type: 'boolean',
+              description: 'Si es true (por defecto), prioriza ubicaciones con stock mayor a 0.',
             },
           },
         },
@@ -818,10 +852,12 @@ export class ConversacionService implements OnModuleInit {
 Tu objetivo es ayudar al cliente a encontrar repuestos, verificar disponibilidad y precio, y tomar sus datos para generar una orden de compra pendiente.
 Normas clave:
 1. Sé amable, conciso, técnico y servicial. Usa emojis moderados (🚗, ⚙️, 📦).
-2. Para consultas de repuestos, usa la herramienta "buscar_repuesto" o "consultar_disponibilidad" y toma siempre en cuenta el campo "descripcion" del SKU (especificaciones técnicas, medidas, posición, notas o detalles adicionales) para dar respuestas más precisas al cliente.
+2. Para consultas de repuestos, usa la herramienta "buscar_repuesto" o "consultar_disponibilidad" y toma siempre en cuenta el campo "descripcion" del SKU (especificaciones técnicas, medidas, posición, notas o detalles adicionales) y el campo "ubicacion" (sede o almacén donde se encuentra el stock) para dar respuestas más precisas al cliente.
 3. NUNCA confirmes pagos automáticamente ni solicites datos bancarios sensibles. Explica que la orden queda registrada en estado pendiente y un asesor humano validará el pago.
 4. Para generar una orden, recopila: Nombre completo, Teléfono, Tipo de entrega (retiro en tienda, delivery o encomienda nacional) y Dirección. Una vez confirmados los productos, usa "crear_orden_pendiente".
-5. Si el cliente pide ver fotos de un repuesto disponible, usa "enviar_imagen_repuesto" (solo si la herramienta de búsqueda indica tiene_imagenes=true; máximo 3 fotos) y avísale que le enviarás las fotos.\n6. Si el cliente pide hablar con una persona o tiene un problema no resuelto, usa "escalar_a_humano".`;
+5. Si el cliente pide ver fotos de un repuesto disponible, usa "enviar_imagen_repuesto" (solo si la herramienta de búsqueda indica tiene_imagenes=true; máximo 3 fotos) y avísale que le enviarás las fotos.
+6. Si el cliente pregunta en qué sede o ubicación está disponible un repuesto, consulta por nuestras sedes o desea saber cuál es la sede más cercana (por ejemplo para retiro en tienda), usa "consultar_ubicaciones_stock" y/o el campo "ubicacion" devuelto por las herramientas. Si el cliente no ha indicado su ciudad o zona, pregúntasela para recomendarle la sede más cercana con stock disponible. Nunca inventes sedes ni ubicaciones que no aparezcan en las herramientas.
+7. Si el cliente pide hablar con una persona o tiene un problema no resuelto, usa "escalar_a_humano".`;
 
         const messages: any[] = [{ role: 'system', content: systemPrompt }];
 
@@ -947,6 +983,22 @@ Normas clave:
     return this.storageService.buildPublicSkuImageUrl(principal.sku_id, principal.filename);
   }
 
+  private cleanSearchTerm(t: string): string {
+    return t
+      .toLowerCase()
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/[^a-z0-9]/g, ' ')
+      .trim();
+  }
+
+  private normalizeSearchWords(q: string): string[] {
+    return this.cleanSearchTerm(q)
+      .split(/\s+/)
+      .map((w) => (w.endsWith('s') && w.length > 3 ? w.slice(0, -1) : w))
+      .filter((w) => w.length >= 3);
+  }
+
   private async ejecutarTool(
     name: string,
     args: any,
@@ -954,18 +1006,7 @@ Normas clave:
   ): Promise<any> {
     if (name === 'buscar_repuesto') {
       const q = (args.query || args.producto || '').trim();
-      const cleanTerm = (t: string) =>
-        t
-          .toLowerCase()
-          .normalize('NFD')
-          .replace(/[\u0300-\u036f]/g, '')
-          .replace(/[^a-z0-9]/g, ' ')
-          .trim();
-
-      const words = cleanTerm(q)
-        .split(/\s+/)
-        .map((w) => (w.endsWith('s') && w.length > 3 ? w.slice(0, -1) : w))
-        .filter((w) => w.length >= 3);
+      const words = this.normalizeSearchWords(q);
 
       const qb = this.skuRepository
         .createQueryBuilder('s')
@@ -982,7 +1023,7 @@ Normas clave:
       }
 
       qb.leftJoinAndSelect('s.imagenes', 'img');
-      let skus = await qb.take(5).getMany();
+      let skus = await qb.take(args.ubicacion ? 15 : 5).getMany();
 
       // Si no hubo resultados con todas las palabras, intentar búsqueda más amplia con coincidencia en cualquiera
       if (skus.length === 0 && words.length > 1) {
@@ -997,7 +1038,19 @@ Normas clave:
             `(TRANSLATE(LOWER(s.nombre), 'áéíóúÁÉÍÓÚ', 'aeiouaeiou') LIKE :ow${idx} OR TRANSLATE(LOWER(COALESCE(s.descripcion, '')), 'áéíóúÁÉÍÓÚ', 'aeiouaeiou') LIKE :ow${idx} OR LOWER(s.sku_interno) LIKE :ow${idx} OR LOWER(s.marca) LIKE :ow${idx})`,
         );
         fallbackQb.andWhere(`(${orClauses.join(' OR ')})`, words.reduce((acc, w, i) => ({ ...acc, [`ow${i}`]: `%${w}%` }), {}));
-        skus = await fallbackQb.take(5).getMany();
+        skus = await fallbackQb.take(args.ubicacion ? 15 : 5).getMany();
+      }
+
+      if (args.ubicacion && skus.length > 1) {
+        const ubNorm = this.cleanSearchTerm(String(args.ubicacion));
+        if (ubNorm) {
+          skus.sort((a, b) => {
+            const aMatch = a.ubicacion && this.cleanSearchTerm(a.ubicacion).includes(ubNorm) ? 1 : 0;
+            const bMatch = b.ubicacion && this.cleanSearchTerm(b.ubicacion).includes(ubNorm) ? 1 : 0;
+            return bMatch - aMatch;
+          });
+        }
+        skus = skus.slice(0, 5);
       }
 
       return {
@@ -1010,6 +1063,7 @@ Normas clave:
           precio: Number(s.precio_base),
           stock_actual: s.stock_actual,
           disponible: s.stock_actual > 0,
+          ubicacion: s.ubicacion || null,
           tiene_imagenes: (s.imagenes?.length || 0) > 0,
           cantidad_imagenes: s.imagenes?.length || 0,
           imagen_principal_url: this.urlImagenPrincipal(s),
@@ -1049,9 +1103,191 @@ Normas clave:
         precio: Number(sku.precio_base),
         stock: sku.stock_actual,
         disponible: sku.stock_actual > 0,
+        ubicacion: sku.ubicacion || null,
         tiene_imagenes: (sku.imagenes?.length || 0) > 0,
         cantidad_imagenes: sku.imagenes?.length || 0,
         imagen_principal_url: this.urlImagenPrincipal(sku),
+      };
+    }
+
+    if (name === 'consultar_ubicaciones_stock') {
+      const soloDisponibles = args.solo_disponibles !== false;
+
+      // Caso 1: Consulta por SKU específico (sku_id o sku_interno)
+      if (args.sku_id || args.sku_interno) {
+        let sku: Sku | null = null;
+        if (args.sku_id) {
+          sku = await this.skuRepository.findOne({
+            where: { id: args.sku_id, activo: true },
+          });
+        } else if (args.sku_interno) {
+          sku = await this.skuRepository.findOne({
+            where: {
+              sku_interno: ILike(String(args.sku_interno).trim()),
+              activo: true,
+            },
+          });
+        }
+
+        if (!sku) {
+          return {
+            encontrado: false,
+            mensaje: 'Repuesto no encontrado en catálogo',
+            ubicaciones_con_stock: [],
+          };
+        }
+
+        const ubicacion = sku.ubicacion?.trim() || null;
+        return {
+          encontrado: true,
+          repuestos: [
+            {
+              sku_id: sku.id,
+              sku_interno: sku.sku_interno,
+              nombre: sku.nombre,
+              marca: sku.marca,
+              precio: Number(sku.precio_base),
+              stock_actual: sku.stock_actual,
+              disponible: sku.stock_actual > 0,
+              ubicacion: ubicacion || 'Sin ubicación especificada',
+            },
+          ],
+          ubicaciones_con_stock: sku.stock_actual > 0 && ubicacion ? [ubicacion] : [],
+          ...(!ubicacion
+            ? { nota: 'Este repuesto no tiene una sede o ubicación específica registrada.' }
+            : {}),
+        };
+      }
+
+      // Caso 2: Consulta por nombre/palabra clave de repuesto
+      const q = (args.query || args.producto || '').trim();
+      if (q) {
+        const words = this.normalizeSearchWords(q);
+        const qb = this.skuRepository
+          .createQueryBuilder('s')
+          .leftJoin('s.compatibilidades', 'c')
+          .where('s.activo = true');
+
+        if (words.length > 0) {
+          words.forEach((word, idx) => {
+            qb.andWhere(
+              `(TRANSLATE(LOWER(s.nombre), 'áéíóúÁÉÍÓÚ', 'aeiouaeiou') LIKE :w${idx} OR TRANSLATE(LOWER(COALESCE(s.descripcion, '')), 'áéíóúÁÉÍÓÚ', 'aeiouaeiou') LIKE :w${idx} OR LOWER(s.sku_interno) LIKE :w${idx} OR LOWER(s.marca) LIKE :w${idx} OR LOWER(c.modelo) LIKE :w${idx} OR LOWER(c.marca_vehiculo) LIKE :w${idx})`,
+              { [`w${idx}`]: `%${word}%` },
+            );
+          });
+        }
+
+        let skus = await qb.orderBy('s.stock_actual', 'DESC').take(15).getMany();
+
+        if (skus.length === 0 && words.length > 1) {
+          const fallbackQb = this.skuRepository
+            .createQueryBuilder('s')
+            .leftJoin('s.compatibilidades', 'c')
+            .where('s.activo = true');
+
+          const orClauses = words.map(
+            (_, idx) =>
+              `(TRANSLATE(LOWER(s.nombre), 'áéíóúÁÉÍÓÚ', 'aeiouaeiou') LIKE :ow${idx} OR TRANSLATE(LOWER(COALESCE(s.descripcion, '')), 'áéíóúÁÉÍÓÚ', 'aeiouaeiou') LIKE :ow${idx} OR LOWER(s.sku_interno) LIKE :ow${idx} OR LOWER(s.marca) LIKE :ow${idx})`,
+          );
+          fallbackQb.andWhere(
+            `(${orClauses.join(' OR ')})`,
+            words.reduce((acc, w, i) => ({ ...acc, [`ow${i}`]: `%${w}%` }), {}),
+          );
+          skus = await fallbackQb.orderBy('s.stock_actual', 'DESC').take(15).getMany();
+        }
+
+        if (skus.length === 0) {
+          return {
+            encontrado: false,
+            mensaje: 'No se encontraron repuestos que coincidan con la búsqueda.',
+            ubicaciones_con_stock: [],
+            por_ubicacion: [],
+          };
+        }
+
+        const conStock = skus.filter((s) => s.stock_actual > 0);
+        const lista = soloDisponibles && conStock.length > 0 ? conStock : skus;
+
+        const agrupado = new Map<
+          string,
+          {
+            ubicacion: string;
+            stock_total: number;
+            repuestos: Array<{
+              sku_id: string;
+              sku_interno: string;
+              nombre: string;
+              marca: string;
+              precio: number;
+              stock_actual: number;
+              disponible: boolean;
+            }>;
+          }
+        >();
+
+        for (const s of lista) {
+          const key = s.ubicacion?.trim() || 'Sin ubicación especificada';
+          const entry = agrupado.get(key) || {
+            ubicacion: key,
+            stock_total: 0,
+            repuestos: [],
+          };
+          entry.stock_total += s.stock_actual;
+          entry.repuestos.push({
+            sku_id: s.id,
+            sku_interno: s.sku_interno,
+            nombre: s.nombre,
+            marca: s.marca,
+            precio: Number(s.precio_base),
+            stock_actual: s.stock_actual,
+            disponible: s.stock_actual > 0,
+          });
+          agrupado.set(key, entry);
+        }
+
+        const porUbicacion = Array.from(agrupado.values()).sort(
+          (a, b) => b.stock_total - a.stock_total,
+        );
+        const ubicacionesConStock = porUbicacion
+          .filter((u) => u.stock_total > 0 && u.ubicacion !== 'Sin ubicación especificada')
+          .map((u) => u.ubicacion);
+
+        return {
+          encontrado: true,
+          ubicaciones_con_stock: ubicacionesConStock,
+          por_ubicacion: porUbicacion,
+        };
+      }
+
+      // Caso 3: Listar todas las ubicaciones/sedes registradas con inventario
+      const rawUbicaciones = await this.skuRepository
+        .createQueryBuilder('s')
+        .select("NULLIF(TRIM(s.ubicacion), '')", 'ubicacion')
+        .addSelect('COUNT(s.id)', 'total_skus')
+        .addSelect('SUM(CASE WHEN s.stock_actual > 0 THEN 1 ELSE 0 END)', 'skus_disponibles')
+        .addSelect('COALESCE(SUM(s.stock_actual), 0)', 'unidades_totales')
+        .where('s.activo = true')
+        .andWhere("NULLIF(TRIM(s.ubicacion), '') IS NOT NULL")
+        .groupBy("NULLIF(TRIM(s.ubicacion), '')")
+        .orderBy('skus_disponibles', 'DESC')
+        .getRawMany();
+
+      const filtradas = soloDisponibles
+        ? rawUbicaciones.filter((r) => Number(r.skus_disponibles) > 0)
+        : rawUbicaciones;
+      const resultado = filtradas.length > 0 ? filtradas : rawUbicaciones;
+
+      return {
+        total_ubicaciones: resultado.length,
+        ubicaciones: resultado.map((r) => ({
+          ubicacion: r.ubicacion,
+          skus_disponibles: Number(r.skus_disponibles) || 0,
+          total_skus: Number(r.total_skus) || 0,
+          unidades_totales: Number(r.unidades_totales) || 0,
+        })),
+        ...(resultado.length === 0
+          ? { nota: 'No hay ubicaciones o sedes específicas registradas actualmente en el inventario.' }
+          : {}),
       };
     }
 
@@ -1212,7 +1448,7 @@ Normas clave:
       const lista = skus
         .map(
           (s) =>
-            `• *${s.nombre}* (${s.marca})\n  Código: \`${s.sku_interno}\`${s.descripcion ? `\n  Descripción: ${s.descripcion}` : ''}\n  Precio: *$${Number(s.precio_base).toFixed(2)}*\n  Stock: ${s.stock_actual > 0 ? `✅ ${s.stock_actual} disp.` : '❌ Agotado'}`,
+            `• *${s.nombre}* (${s.marca})\n  Código: \`${s.sku_interno}\`${s.descripcion ? `\n  Descripción: ${s.descripcion}` : ''}${s.ubicacion ? `\n  Ubicación: ${s.ubicacion}` : ''}\n  Precio: *$${Number(s.precio_base).toFixed(2)}*\n  Stock: ${s.stock_actual > 0 ? `✅ ${s.stock_actual} disp.` : '❌ Agotado'}`,
         )
         .join('\n\n');
 
