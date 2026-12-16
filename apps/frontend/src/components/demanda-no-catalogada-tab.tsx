@@ -110,7 +110,7 @@ export function DemandaNoCatalogadaTab() {
       const res = await apiClient.get<ProductoNoCatalogadoDetalleResponse>(
         `/reporte/demanda-no-catalogada/${detalleId}`,
       );
-      setNotasEdit(res.data.producto.notas_internas || '');
+      setNotasEdit(res.data?.producto?.notas_internas || '');
       setNotasDirty(false);
       return res.data;
     },
