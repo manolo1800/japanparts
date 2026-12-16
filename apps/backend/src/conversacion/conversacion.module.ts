@@ -12,6 +12,7 @@ import { ConversacionController } from './conversacion.controller';
 import { OrdenModule } from '../orden/orden.module';
 import { IntegrationsModule } from '../integrations/integrations.module';
 import { AuthModule } from '../auth/auth.module';
+import { DemandaModule } from '../demanda/demanda.module';
 
 @Module({
   imports: [
@@ -27,6 +28,7 @@ import { AuthModule } from '../auth/auth.module';
     OrdenModule,
     IntegrationsModule,
     AuthModule,
+    DemandaModule,
   ],
   controllers: [ConversacionController],
   providers: [ConversacionService],

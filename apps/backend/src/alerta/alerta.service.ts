@@ -10,6 +10,7 @@ import {
 } from '@japonparts/shared';
 import { MailService } from '../integrations/mail/mail.service';
 import { ConfigService } from '@nestjs/config';
+import { DemandaService } from '../demanda/demanda.service';
 
 @Injectable()
 export class AlertaService {
@@ -24,6 +25,7 @@ export class AlertaService {
     private readonly compraRepository: Repository<Compra>,
     private readonly mailService: MailService,
     private readonly configService: ConfigService,
+    private readonly demandaService: DemandaService,
   ) {}
 
   /**
@@ -122,6 +124,48 @@ export class AlertaService {
         accion_label: 'Ver Proveedor',
       });
     });
+
+    // 4. Alertas de alta demanda de productos no catalogados (umbral configurable)
+    try {
+      const { umbral, periodo, productos } =
+        await this.demandaService.obtenerProductosSobreUmbral();
+      const periodoLabel =
+        periodo === 'semana' ? 'esta semana' : periodo === 'anio' ? 'este año' : 'este mes';
+
+      productos.slice(0, 20).forEach((p) => {
+        const count =
+          periodo === 'semana'
+            ? p.consultas_semana
+            : periodo === 'anio'
+              ? p.consultas_anio
+              : p.consultas_mes;
+        const vehiculo = [p.marca_vehiculo, p.modelo_vehiculo].filter(Boolean).join(' ');
+        const anioLabel = p.anio_vehiculo ? String(p.anio_vehiculo) : 'General';
+
+        alertas.push({
+          id: `demanda-${p.id}`,
+          tipo: 'demanda_no_catalogada',
+          nivel: count >= umbral * 2 ? 'critico' : 'advertencia',
+          titulo: `Alta Demanda No Catalogada: ${p.nombre_pieza}${vehiculo ? ` (${vehiculo} - ${anioLabel})` : ` (${anioLabel})`}`,
+          mensaje: `${count} consulta(s) (${p.clientes_unicos} cliente(s) único(s)) en ${periodoLabel}. Umbral configurado: ${umbral}.`,
+          metadata: {
+            producto_no_catalogado_id: p.id,
+            consultas_periodo: count,
+            clientes_unicos: p.clientes_unicos,
+            umbral,
+            periodo,
+            anio_vehiculo: p.anio_vehiculo,
+          },
+          timestamp: p.ultima_consulta_at,
+          accion_url: `/reportes?tab=demanda`,
+          accion_label: 'Analizar para Compra',
+        });
+      });
+    } catch (err: any) {
+      this.logger.warn(
+        `No se pudieron cargar alertas de demanda no catalogada: ${err?.message}`,
+      );
+    }
 
     return alertas;
   }

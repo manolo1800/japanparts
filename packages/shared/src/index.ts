@@ -750,6 +750,7 @@ export type TipoAlerta =
   | 'stock_bajo'
   | 'whatsapp_sin_atender'
   | 'compra_vencida'
+  | 'demanda_no_catalogada'
   | 'sistema';
 
 export type NivelAlerta = 'critico' | 'advertencia' | 'info';
@@ -801,6 +802,101 @@ export interface SistemaHealthSummary {
     deepseek: { status: 'configured' | 'heuristic_fallback' };
     mail: { status: 'configured' | 'simulated' };
   };
+}
+
+// ============================================================================
+// Demanda de Productos No Catalogados y Parámetros Configurables del Sistema
+// ============================================================================
+
+export enum EstadoProductoNoCatalogado {
+  NUEVO = 'nuevo',
+  EN_EVALUACION = 'en_evaluacion',
+  APROBADO_COMPRA = 'aprobado_compra',
+  INCORPORADO_STOCK = 'incorporado_stock',
+  DESCARTADO = 'descartado',
+}
+
+export type PeriodoDemanda = 'semana' | 'mes' | 'anio';
+
+export interface ParametroSistemaItem {
+  clave: string;
+  valor: string;
+  tipo: 'boolean' | 'number' | 'string';
+  descripcion?: string | null;
+  updated_at: string;
+}
+
+export interface ConfiguracionDemandaSistema {
+  bot_permitir_encargos: boolean;
+  demanda_alerta_umbral: number;
+  demanda_alerta_periodo: PeriodoDemanda;
+}
+
+export interface ProductoNoCatalogadoReporteItem {
+  id: string;
+  clave_normalizada: string;
+  nombre_pieza: string;
+  categoria?: string | null;
+  marca_vehiculo?: string | null;
+  modelo_vehiculo?: string | null;
+  anio_vehiculo?: number | null; // null = General
+  codigo_referencia?: string | null;
+  estado: EstadoProductoNoCatalogado;
+  sku_vinculado_id?: string | null;
+  notas_internas?: string | null;
+  consultas_semana: number;
+  consultas_mes: number;
+  consultas_anio: number;
+  consultas_total: number;
+  clientes_unicos: number;
+  unidades_solicitadas_total: number;
+  supera_umbral: boolean;
+  ultima_consulta_at: string;
+  created_at: string;
+}
+
+export interface DemandaNoCatalogadaResumen {
+  consultas_semana: number;
+  consultas_mes: number;
+  consultas_anio: number;
+  productos_unicos: number;
+  clientes_unicos: number;
+  productos_en_alerta: number;
+  productos_aprobados_compra: number;
+  umbral_alerta: number;
+  periodo_alerta: PeriodoDemanda;
+}
+
+export interface DemandaNoCatalogadaReporteResponse {
+  resumen: DemandaNoCatalogadaResumen;
+  items: ProductoNoCatalogadoReporteItem[];
+}
+
+export interface ConsultaNoCatalogadaDetalleItem {
+  id: string;
+  conversacion_id?: string | null;
+  cliente_id?: string | null;
+  cliente_nombre?: string | null;
+  telefono?: string | null;
+  fecha_dia: string;
+  texto_consulta_original: string;
+  cantidad_solicitada: number;
+  ubicacion_solicitada?: string | null;
+  created_at: string;
+}
+
+export interface DemandaEvolucionItem {
+  periodo: string; // YYYY-WW, YYYY-MM o YYYY
+  consultas: number;
+  clientes_unicos: number;
+}
+
+export interface ProductoNoCatalogadoDetalleResponse {
+  producto: ProductoNoCatalogadoReporteItem;
+  evolucion_semanal: DemandaEvolucionItem[];
+  evolucion_mensual: DemandaEvolucionItem[];
+  evolucion_anual: DemandaEvolucionItem[];
+  consultas: ConsultaNoCatalogadaDetalleItem[];
 }
 
 

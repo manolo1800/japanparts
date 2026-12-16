@@ -17,3 +17,6 @@ export * from './mensaje.entity';
 export * from './orden-compra.entity';
 export * from './orden-compra-detalle.entity';
 export * from './sku-imagen.entity';
+export * from './configuracion-sistema.entity';
+export * from './producto-no-catalogado.entity';
+export * from './consulta-producto-no-catalogado.entity';

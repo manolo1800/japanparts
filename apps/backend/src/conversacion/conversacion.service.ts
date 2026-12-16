@@ -18,6 +18,8 @@ import { OrdenService } from '../orden/orden.service';
 import { DeepSeekService } from '../integrations/deepseek/deepseek.service';
 import { MailService } from '../integrations/mail/mail.service';
 import { BaileysService, IncomingMessagePayload } from '../integrations/whatsapp/baileys.service';
+import { DemandaService } from '../demanda/demanda.service';
+import { ConfiguracionSistemaService } from '../demanda/configuracion-sistema.service';
 import {
   Channel,
   ConversationStatus,
@@ -185,6 +187,52 @@ export class ConversacionService implements OnModuleInit {
     {
       type: 'function',
       function: {
+        name: 'registrar_producto_no_encontrado',
+        description:
+          'Registra una solicitud de un repuesto que el cliente consultó y NO existe en el catálogo/inventario (no usar si el repuesto sí existe en catálogo aunque tenga stock 0). Sirve para el reporte de análisis de compras.',
+        parameters: {
+          type: 'object',
+          properties: {
+            nombre_pieza: {
+              type: 'string',
+              description: 'Nombre claro y limpio de la autoparte solicitada (ej: Alternador, Pastillas de freno delanteras)',
+            },
+            marca_vehiculo: {
+              type: 'string',
+              description: 'Marca del vehículo si el cliente la indicó (ej: Toyota, Nissan, Mitsubishi)',
+            },
+            modelo_vehiculo: {
+              type: 'string',
+              description: 'Modelo del vehículo si el cliente lo indicó (ej: Corolla, Hilux, Yaris)',
+            },
+            anio: {
+              type: 'number',
+              description: 'Año del vehículo SOLO si el cliente lo indicó explícitamente. Omitir si no mencionó el año.',
+            },
+            codigo_referencia: {
+              type: 'string',
+              description: 'Código OEM o número de parte si el cliente lo proporcionó',
+            },
+            categoria: {
+              type: 'string',
+              description: 'Categoría estimada del repuesto (ej: Frenos, Motor, Suspensión, Eléctrico, Filtros, Carrocería)',
+            },
+            cantidad_solicitada: {
+              type: 'number',
+              description: 'Cantidad de unidades solicitadas (por defecto 1)',
+            },
+            ubicacion_cliente: {
+              type: 'string',
+              description: 'Ciudad o zona mencionada por el cliente, si aplica',
+            },
+          },
+          required: ['nombre_pieza'],
+        },
+      },
+    },
+    {
+      type: 'function',
+      function: {
         name: 'escalar_a_humano',
         description:
           'Transfiere la conversación a un asesor comercial humano cuando el cliente lo solicita o surgen casos complejos fuera del catálogo.',
@@ -220,6 +268,8 @@ export class ConversacionService implements OnModuleInit {
     private readonly deepSeekService: DeepSeekService,
     private readonly mailService: MailService,
     private readonly baileysService: BaileysService,
+    private readonly demandaService: DemandaService,
+    private readonly configSistemaService: ConfiguracionSistemaService,
   ) {}
 
   private isProcessingOutbox = false;
@@ -848,6 +898,11 @@ export class ConversacionService implements OnModuleInit {
     // 2. Si DeepSeek está configurado, usar Function Calling nativo
     if (this.deepSeekService.isReady()) {
       try {
+        const configDemanda = await this.configSistemaService.getConfiguracionDemanda();
+        const reglaNoCatalogado = configDemanda.bot_permitir_encargos
+          ? `7. Si tras buscar en inventario confirmas que NO tenemos registrado ese repuesto en el catálogo (ya sea porque la búsqueda devolvió 0 resultados o porque los resultados aproximados no corresponden a la pieza pedida — NO aplica si el SKU existe con stock 0), llama obligatoriamente a "registrar_producto_no_encontrado" (incluye "anio" SOLO si el cliente indicó el año del vehículo). Luego informa amablemente que actualmente no lo tenemos en stock, que quedó registrado para análisis del departamento de compras, y ofrece la opción de gestionarlo por encargo (si el cliente acepta, usa "escalar_a_humano").`
+          : `7. Si tras buscar en inventario confirmas que NO tenemos registrado ese repuesto en el catálogo (ya sea porque la búsqueda devolvió 0 resultados o porque los resultados aproximados no corresponden a la pieza pedida — NO aplica si el SKU existe con stock 0), llama obligatoriamente a "registrar_producto_no_encontrado" (incluye "anio" SOLO si el cliente indicó el año del vehículo). Luego informa amablemente que actualmente no lo tenemos en stock y que su solicitud quedó registrada para ser analizada por el departamento de compras. NO ofrezcas pedidos por encargo.`;
+
         const systemPrompt = `Eres el asistente virtual oficial de "Tokugawa Spare Parts", una prestigiosa tienda de repuestos y autopartes para vehículos japoneses (Toyota, Nissan, Mitsubishi, Honda, Mazda, etc.) en Venezuela.
 Tu objetivo es ayudar al cliente a encontrar repuestos, verificar disponibilidad y precio, y tomar sus datos para generar una orden de compra pendiente.
 Normas clave:
@@ -857,7 +912,8 @@ Normas clave:
 4. Para generar una orden, recopila: Nombre completo, Teléfono, Tipo de entrega (retiro en tienda, delivery o encomienda nacional) y Dirección. Una vez confirmados los productos, usa "crear_orden_pendiente".
 5. Si el cliente pide ver fotos de un repuesto disponible, usa "enviar_imagen_repuesto" (solo si la herramienta de búsqueda indica tiene_imagenes=true; máximo 3 fotos) y avísale que le enviarás las fotos.
 6. Si el cliente pregunta en qué sede o ubicación está disponible un repuesto, consulta por nuestras sedes o desea saber cuál es la sede más cercana (por ejemplo para retiro en tienda), usa "consultar_ubicaciones_stock" y/o el campo "ubicacion" devuelto por las herramientas. Si el cliente no ha indicado su ciudad o zona, pregúntasela para recomendarle la sede más cercana con stock disponible. Nunca inventes sedes ni ubicaciones que no aparezcan en las herramientas.
-7. Si el cliente pide hablar con una persona o tiene un problema no resuelto, usa "escalar_a_humano".`;
+${reglaNoCatalogado}
+8. Si el cliente pide hablar con una persona o tiene un problema no resuelto, usa "escalar_a_humano".`;
 
         const messages: any[] = [{ role: 'system', content: systemPrompt }];
 
@@ -922,7 +978,7 @@ Normas clave:
               `DeepSeek invocó tool [iteración ${iterations}]: ${name} con args: ${JSON.stringify(args)}`,
             );
 
-            const toolResult = await this.ejecutarTool(name, args, conv);
+            const toolResult = await this.ejecutarTool(name, args, conv, ultimoMensaje);
 
             messages.push({
               role: 'tool',
@@ -1003,6 +1059,7 @@ Normas clave:
     name: string,
     args: any,
     conv: Conversacion,
+    ultimoMensaje?: string,
   ): Promise<any> {
     if (name === 'buscar_repuesto') {
       const q = (args.query || args.producto || '').trim();
@@ -1376,6 +1433,38 @@ Normas clave:
       }
     }
 
+    if (name === 'registrar_producto_no_encontrado') {
+      try {
+        const res = await this.demandaService.registrarConsultaNoCatalogada({
+          nombre_pieza: args.nombre_pieza || ultimoMensaje || 'Repuesto solicitado',
+          marca_vehiculo: args.marca_vehiculo || null,
+          modelo_vehiculo: args.modelo_vehiculo || null,
+          anio_vehiculo: args.anio ?? null,
+          codigo_referencia: args.codigo_referencia || null,
+          categoria: args.categoria || null,
+          cantidad_solicitada: args.cantidad_solicitada || 1,
+          ubicacion_solicitada: args.ubicacion_cliente || null,
+          texto_consulta_original: ultimoMensaje || args.nombre_pieza || '',
+          conversacion_id: conv.id,
+          cliente_id: conv.cliente_id || null,
+          telefono: conv.telefono || null,
+        });
+        const configDemanda = await this.configSistemaService.getConfiguracionDemanda();
+        return {
+          ...res,
+          permitir_encargos: configDemanda.bot_permitir_encargos,
+          mensaje: configDemanda.bot_permitir_encargos
+            ? 'Solicitud registrada para el departamento de compras. Puedes ofrecer al cliente gestionarlo por encargo con un asesor.'
+            : 'Solicitud registrada para el departamento de compras. Informa al cliente que actualmente no está en stock y que será evaluado por compras (no ofrecer encargo).',
+        };
+      } catch (e: any) {
+        return {
+          registrado: false,
+          error: e?.message || 'No se pudo registrar la solicitud',
+        };
+      }
+    }
+
     if (name === 'escalar_a_humano') {
       conv.estado = ConversationStatus.HUMANO;
       await this.convRepository.save(conv);
@@ -1455,7 +1544,30 @@ Normas clave:
       return `He encontrado las siguientes opciones en nuestro inventario 📦:\n\n${lista}\n\nSi deseas adquirir alguna pieza, indícame tu nombre completo y dirección para preparar tu orden de despacho.`;
     }
 
-    // 4. Default orientativo
+    // 4. Registrar consulta no catalogada en modo heurístico si parece una consulta real de repuesto
+    if (texto.length >= 4 && !/^(gracias|ok|vale|listo|si|no|bueno|perfecto)$/.test(texto)) {
+      const anioMatch = texto.match(/\b(19[7-9]\d|20[0-3]\d)\b/);
+      try {
+        await this.demandaService.registrarConsultaNoCatalogada({
+          nombre_pieza: mensaje.trim().slice(0, 120),
+          anio_vehiculo: anioMatch ? Number(anioMatch[1]) : null,
+          texto_consulta_original: mensaje.trim(),
+          conversacion_id: conv.id,
+          cliente_id: conv.cliente_id || null,
+          telefono: conv.telefono || null,
+        });
+      } catch (err: any) {
+        this.logger.warn(`No se pudo registrar demanda heurística: ${err?.message}`);
+      }
+
+      const configDemanda = await this.configSistemaService.getConfiguracionDemanda();
+      if (configDemanda.bot_permitir_encargos) {
+        return `Actualmente no contamos con ese repuesto en nuestro stock 📦, pero hemos registrado tu solicitud para que nuestro departamento de compras la evalúe.\n\nSi deseas, también podemos verificar si se puede traer *por encargo*; escribe *"humano"* y un asesor comercial te atenderá.`;
+      }
+      return `Actualmente no contamos con ese repuesto en nuestro stock 📦, pero hemos registrado tu solicitud para que nuestro departamento de compras la analice.\n\nSi buscas otra pieza, indícame el nombre del repuesto y el vehículo (marca, modelo y año), o escribe *"humano"* para hablar con un asesor.`;
+    }
+
+    // 5. Default orientativo
     return `Gracias por contactar a *Tokugawa Spare Parts* 🇯🇵.\n\nPara consultar disponibilidad y precio, por favor indícame:\n1. Nombre del repuesto (ej: pastillas, amortiguador, filtro)\n2. Marca y modelo del vehículo (ej: Toyota Corolla 2012)\n\nTambién puedes escribir *"humano"* en cualquier momento para ser atendido por un asesor comercial.`;
   }
 

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Link from 'next/link';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import {
@@ -11,6 +11,7 @@ import {
 } from '@japonparts/shared';
 import { apiClient } from '../../../lib/api-client';
 import { Header } from '../../../components/header';
+import { DemandaNoCatalogadaTab } from '../../../components/demanda-no-catalogada-tab';
 import {
   TrendingUp,
   DollarSign,
@@ -38,8 +39,18 @@ import {
 export default function ReportesPage() {
   const queryClient = useQueryClient();
   const [activeTab, setActiveTab] = useState<
-    'resumen' | 'skus' | 'vendedores' | 'alertas' | 'sistema'
+    'resumen' | 'skus' | 'vendedores' | 'demanda' | 'alertas' | 'sistema'
   >('resumen');
+
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      const tab = params.get('tab');
+      if (tab === 'demanda' || tab === 'alertas' || tab === 'skus' || tab === 'vendedores' || tab === 'sistema') {
+        setActiveTab(tab);
+      }
+    }
+  }, []);
   const [alertaFiltro, setAlertaFiltro] = useState<'todas' | 'critico' | 'advertencia'>('todas');
   const [exporting, setExporting] = useState<string | null>(null);
 
@@ -115,6 +126,7 @@ export default function ReportesPage() {
 
   const stockCriticoAlertas = alertas.filter((a) => a.tipo === 'stock_bajo');
   const chatAlertas = alertas.filter((a) => a.tipo === 'whatsapp_sin_atender');
+  const demandaAlertas = alertas.filter((a) => a.tipo === 'demanda_no_catalogada');
 
   // Cálculos para gráfico de ventas diarias
   const maxVentaDiaria = Math.max(
@@ -323,6 +335,19 @@ export default function ReportesPage() {
               }`}
             >
               Ventas por Vendedor
+            </button>
+            <button
+              onClick={() => setActiveTab('demanda')}
+              className={`erp-tab relative ${
+                activeTab === 'demanda' ? 'erp-tab-active' : 'erp-tab-inactive'
+              }`}
+            >
+              Demanda No Catalogada
+              {demandaAlertas.length > 0 && (
+                <span className="ml-1.5 px-1.5 py-0.2 rounded-full text-[10px] bg-amber-500 text-white font-bold">
+                  {demandaAlertas.length}
+                </span>
+              )}
             </button>
             <button
               onClick={() => setActiveTab('alertas')}
@@ -967,6 +992,8 @@ export default function ReportesPage() {
             </div>
           </div>
         )}
+        {/* TAB: DEMANDA NO CATALOGADA */}
+        {activeTab === 'demanda' && <DemandaNoCatalogadaTab />}
       </div>
     </div>
   );

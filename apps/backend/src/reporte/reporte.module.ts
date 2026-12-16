@@ -12,6 +12,7 @@ import {
 } from '../entities';
 import { AuthModule } from '../auth/auth.module';
 import { IntegrationsModule } from '../integrations/integrations.module';
+import { DemandaModule } from '../demanda/demanda.module';
 
 @Module({
   imports: [
@@ -25,6 +26,7 @@ import { IntegrationsModule } from '../integrations/integrations.module';
     ]),
     AuthModule,
     IntegrationsModule,
+    DemandaModule,
   ],
   controllers: [ReporteController],
   providers: [ReporteService],

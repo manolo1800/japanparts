@@ -19,6 +19,7 @@ import { IntegrationsModule } from './integrations/integrations.module';
 import { ConversacionModule } from './conversacion/conversacion.module';
 import { ReporteModule } from './reporte/reporte.module';
 import { AlertaModule } from './alerta/alerta.module';
+import { DemandaModule } from './demanda/demanda.module';
 import {
   Usuario,
   Sku,
@@ -39,6 +40,9 @@ import {
   OrdenCompra,
   OrdenCompraDetalle,
   SkuImagen,
+  ConfiguracionSistema,
+  ProductoNoCatalogado,
+  ConsultaProductoNoCatalogado,
 } from './entities';
 
 @Module({
@@ -80,6 +84,9 @@ import {
             OrdenCompra,
             OrdenCompraDetalle,
             SkuImagen,
+            ConfiguracionSistema,
+            ProductoNoCatalogado,
+            ConsultaProductoNoCatalogado,
           ],
           synchronize: false,
           migrations: [path.join(__dirname, 'database/migrations/*{.ts,.js}')],
@@ -105,6 +112,7 @@ import {
     ConversacionModule,
     ReporteModule,
     AlertaModule,
+    DemandaModule,
   ],
 })
 export class AppModule {}
